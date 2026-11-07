@@ -1,39 +1,111 @@
-# EasyAmt backend
-FastAPI architecture scaffold. English is the default, followed by German and Spanish (en/de/es).
+# EasyAmt Backend
 
-## First-time setup (PowerShell)
-Run these commands from the easyamt-backend directory:
+Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and psycopg. Configuration is loaded with pydantic-settings.
+
+## Implemented
+
+- FastAPI application and OpenAPI documentation.
+- Environment-based configuration and CORS.
+- PostgreSQL connection pool, connection/query timeouts and shutdown cleanup.
+- Liveness and database readiness endpoints.
+- Output-language identifiers: English (default), German and Spanish.
+- Vertex AI configuration fields for project, location and ADC/WIF setup.
+- Automated tests for startup, readiness and configuration.
+
+## Project structure
+
+```text
+app/
+  main.py             Application entry point
+  api/                HTTP layer
+  schemas/            Data schemas
+  application/        Use cases and pipeline structure
+    stages/           Pipeline stage modules
+  domain/             Domain module structure
+  infrastructure/
+    auth/             Authentication adapter structure
+    pdf/              PDF adapter structure
+    llm/              LLM adapter structure
+    persistence/      Database connection and persistence structure
+  core/               Settings and shared utilities
+tests/
+  unit/               Configuration and database tests
+  integration/        FastAPI endpoint tests
+  fixtures/           Fixture directories
+migrations/           SQL migration directory
+docs/                 Architecture and setup documentation
+```
+
+## Installation
+
+Use Python 3.11 or newer. Open PowerShell in the `easyamt-backend` directory containing `app/` and `requirements.txt`.
+
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
-There is one requirements.txt for runtime and test dependencies.
-Optional configuration: copy `.env.example` to `.env` if `.env` does not already exist. Health checks work without credentials. Never commit real secrets.
 
-## Start the server
+`requirements.txt` contains the pinned runtime and test dependencies. `.venv` holds the project's Python environment.
+
+## Configuration
+
+Edit `.env` with your local settings. `.env.example` documents the available variables; `.env` is excluded from Git.
+
+The PostgreSQL connection uses the Supabase Session pooler:
+
+```dotenv
+DATABASE_URL=postgresql+psycopg://postgres.PROJECT_REF:URL_ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=require
+```
+
+Replace the placeholders with your project connection details and percent-encode special characters in the database password.
+
+The default frontend origin is `http://localhost:5173`. The default output language is `en`, followed by `de` and `es`.
+
+## Run
+
+From `easyamt-backend`:
+
 ```powershell
-.\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-Keep this terminal open. Visit http://127.0.0.1:8000/docs and try GET /healthz. Stop the server with Ctrl+C in its terminal.
-Do not launch a second server on the same port. If port 8000 is unavailable, use `--port 8001` and visit http://127.0.0.1:8001/docs.
 
-## Check from a second terminal
+Keep the terminal open while using the backend. Press **Ctrl+C** to stop it. Run the same command to start it again.
+
+Open [API documentation](http://127.0.0.1:8000/docs) to explore and execute the available endpoints.
+
+## Endpoints
+
+| Endpoint | Purpose | Successful response |
+| --- | --- | --- |
+| `GET /healthz` | Checks that the API is running | `200` with `{"status":"ok"}` |
+| `GET /readyz` | Checks PostgreSQL connectivity with `SELECT 1` | `200` with `{"status":"ready"}` |
+| `GET /openapi.json` | Returns the API contract | `200` with the OpenAPI schema |
+| `GET /docs` | Interactive documentation in development | Swagger UI |
+
+`SELECT 1` checks database connectivity without reading or changing document data.
+
+With the server running, open a second PowerShell terminal:
+
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/healthz
+Invoke-RestMethod http://127.0.0.1:8000/readyz
 ```
-Expected: status ok.
 
 ## Tests
+
+From `easyamt-backend`:
+
 ```powershell
-.\.venv\Scripts\python -m pytest -v
+.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe -m pip check
 ```
-Tests do not require a running server.
 
-See [architecture](docs/architecture.md) for boundaries and backlog.
-Business modules are placeholders; document processing, authentication and persistence are pending. /readyz returns 503 until database readiness is implemented.
-Last applied migration: none.
+The tests cover application startup, readiness responses, database connection failures and Vertex configuration validation. Database behavior is isolated with test doubles.
 
-## Vertex AI (SAD v1.1)
-Gemini will be called through Vertex AI with ADC locally and Render WIF in production.
-Use GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, GOOGLE_GENAI_USE_VERTEXAI=true and GEMINI_MODEL; GEMINI_API_KEY is removed.
-See [step-by-step setup](docs/vertex-ai.md). Cloud configuration and inference are pending; health checks do not call Google.
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Vertex AI configuration: ADC and WIF](docs/vertex-ai.md)
+- [Database review](docs/database-review.md)
+- [Database catalog snapshot](docs/database-inspection.json)
