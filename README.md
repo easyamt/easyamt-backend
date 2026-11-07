@@ -32,3 +32,8 @@ Tests do not require a running server.
 See [architecture](docs/architecture.md) for boundaries and backlog.
 Business modules are placeholders; document processing, authentication and persistence are pending. /readyz returns 503 until database readiness is implemented.
 Last applied migration: none.
+
+## Vertex AI (SAD v1.1)
+Gemini will be called through Vertex AI with ADC locally and Render WIF in production.
+Use GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, GOOGLE_GENAI_USE_VERTEXAI=true and GEMINI_MODEL; GEMINI_API_KEY is removed.
+See [step-by-step setup](docs/vertex-ai.md). Cloud configuration and inference are pending; health checks do not call Google.

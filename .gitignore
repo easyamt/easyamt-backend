@@ -10,3 +10,10 @@ __pycache__/
 .coverage
 htmlcov/
 *.egg-info/
+
+# Local Google credentials must not be committed or copied into images.
+.secrets/
+.gcloud/
+application_default_credentials.json
+*-credentials.json
+*-service-account.json
