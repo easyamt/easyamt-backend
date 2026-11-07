@@ -1,4 +1,5 @@
 from typing import Literal
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -12,7 +13,10 @@ class Settings(BaseSettings):
     database_url: str = ""
     supabase_url: str = ""
     supabase_service_role_key: str = ""
-    gemini_api_key: str = ""
+    google_genai_use_vertexai: bool = True
+    google_cloud_project: str = ""
+    google_cloud_location: str = ""
+    gcp_workload_identity_provider: str = ""
     gemini_model: str = ""
     gemini_timeout_seconds: int = 60
     gemini_max_retries: int = 2
@@ -25,3 +29,10 @@ class Settings(BaseSettings):
     daily_analyses_global: int = 200
     max_concurrent_jobs: int = 2
     pipeline_stale_after_seconds: int = 300
+
+    @field_validator("google_genai_use_vertexai")
+    @classmethod
+    def require_vertex_mode(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("Vertex AI mode is required by SAD v1.1")
+        return value
