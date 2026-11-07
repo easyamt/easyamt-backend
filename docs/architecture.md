@@ -21,7 +21,7 @@ PDF bytes remain in memory. Never log document content or credentials.
 7. Add synthetic L1-L4 fixtures and enforce 100% domain/application branch coverage.
 8. Configure Render WIF, Supabase, Vertex AI billing and keep-alive.
 
-No migrations have been applied. Readiness deliberately returns 503 until the database adapter exists.
+No migrations have been applied. Readiness now checks PostgreSQL with SELECT 1.
 
 ## Vertex AI amendment (ADR-017)
 Gemini remains the model family; Vertex AI is the Google Cloud access service.

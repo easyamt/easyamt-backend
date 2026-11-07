@@ -1,0 +1,922 @@
+{
+  "tables": [
+    {
+      "relname": "documents",
+      "relrowsecurity": true
+    },
+    {
+      "relname": "evidence",
+      "relrowsecurity": true
+    },
+    {
+      "relname": "obligations",
+      "relrowsecurity": true
+    },
+    {
+      "relname": "task_dependencies",
+      "relrowsecurity": true
+    },
+    {
+      "relname": "tasks",
+      "relrowsecurity": true
+    }
+  ],
+  "constraints": [
+    {
+      "table_name": "documents",
+      "conname": "documents_current_stage_check",
+      "definition": "CHECK (((current_stage IS NULL) OR ((current_stage)::text = ANY ((ARRAY['inspecting'::character varying, 'extracting'::character varying, 'interpreting'::character varying, 'validating'::character varying, 'planning'::character varying, 'persisting'::character varying])::text[]))))"
+    },
+    {
+      "table_name": "documents",
+      "conname": "documents_file_sha256_check",
+      "definition": "CHECK (((file_sha256)::text ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table_name": "documents",
+      "conname": "documents_id_user_id_key",
+      "definition": "UNIQUE (id, user_id)"
+    },
+    {
+      "table_name": "documents",
+      "conname": "documents_output_language_check",
+      "definition": "CHECK (((output_language)::text = ANY ((ARRAY['es'::character varying, 'en'::character varying])::text[])))"
+    },
+    {
+      "table_name": "documents",
+      "conname": "documents_page_count_check",
+      "definition": "CHECK (((page_count >= 1) AND (page_count <= 8)))"
+    },
+    {
+      "table_name": "documents",
+      "conname": "documents_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "documents",
+      "conname": "documents_status_check",
+      "definition": "CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'processing'::character varying, 'completed'::character varying, 'failed'::character varying])::text[])))"
+    },
+    {
+      "table_name": "documents",
+      "conname": "documents_user_id_fkey",
+      "definition": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "documents",
+      "conname": "documents_warnings_check",
+      "definition": "CHECK ((jsonb_typeof(warnings) = 'array'::text))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "chk_absolute_deadline",
+      "definition": "CHECK ((((deadline_type)::text IS DISTINCT FROM 'absolute'::text) OR (deadline_date IS NOT NULL)))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "chk_relative_deadline",
+      "definition": "CHECK ((((deadline_type)::text IS DISTINCT FROM 'relative'::text) OR ((deadline_amount IS NOT NULL) AND (deadline_amount > 0) AND (deadline_unit IS NOT NULL) AND (deadline_anchor IS NOT NULL))))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "fk_obligations_document",
+      "definition": "FOREIGN KEY (document_id, user_id) REFERENCES documents(id, user_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_confidence_check",
+      "definition": "CHECK (((confidence IS NULL) OR ((confidence >= (0)::numeric) AND (confidence <= (1)::numeric))))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_deadline_anchor_check",
+      "definition": "CHECK (((deadline_anchor IS NULL) OR ((deadline_anchor)::text = ANY ((ARRAY['receipt'::character varying, 'letter_date'::character varying, 'other'::character varying])::text[]))))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_deadline_status_check",
+      "definition": "CHECK (((deadline_status)::text = ANY ((ARRAY['none'::character varying, 'resolved'::character varying, 'needs_anchor'::character varying, 'unresolvable'::character varying])::text[])))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_deadline_type_check",
+      "definition": "CHECK (((deadline_type IS NULL) OR ((deadline_type)::text = ANY ((ARRAY['absolute'::character varying, 'relative'::character varying])::text[]))))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_deadline_unit_check",
+      "definition": "CHECK (((deadline_unit IS NULL) OR ((deadline_unit)::text = ANY ((ARRAY['days'::character varying, 'weeks'::character varying, 'months'::character varying, 'business_days'::character varying])::text[]))))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_document_id_local_key_key",
+      "definition": "UNIQUE (document_id, local_key)"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_id_document_id_user_id_key",
+      "definition": "UNIQUE (id, document_id, user_id)"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_id_user_id_key",
+      "definition": "UNIQUE (id, user_id)"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_required_documents_check",
+      "definition": "CHECK ((jsonb_typeof(required_documents) = 'array'::text))"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_user_id_fkey",
+      "definition": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "obligations",
+      "conname": "obligations_verification_check",
+      "definition": "CHECK (((verification IS NULL) OR ((verification)::text = ANY ((ARRAY['verified'::character varying, 'page_only'::character varying, 'unverified'::character varying])::text[]))))"
+    },
+    {
+      "table_name": "evidence",
+      "conname": "evidence_bounding_boxes_check",
+      "definition": "CHECK (((bounding_boxes IS NULL) OR (jsonb_typeof(bounding_boxes) = 'array'::text)))"
+    },
+    {
+      "table_name": "evidence",
+      "conname": "evidence_match_score_check",
+      "definition": "CHECK (((match_score IS NULL) OR ((match_score >= (0)::numeric) AND (match_score <= (1)::numeric))))"
+    },
+    {
+      "table_name": "evidence",
+      "conname": "evidence_page_number_check",
+      "definition": "CHECK ((page_number > 0))"
+    },
+    {
+      "table_name": "evidence",
+      "conname": "evidence_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "evidence",
+      "conname": "evidence_user_id_fkey",
+      "definition": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "evidence",
+      "conname": "evidence_verification_status_check",
+      "definition": "CHECK (((verification_status)::text = ANY ((ARRAY['verified'::character varying, 'page_only'::character varying, 'unverified'::character varying])::text[])))"
+    },
+    {
+      "table_name": "evidence",
+      "conname": "fk_evidence_document",
+      "definition": "FOREIGN KEY (document_id, user_id) REFERENCES documents(id, user_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "evidence",
+      "conname": "fk_evidence_obligation",
+      "definition": "FOREIGN KEY (obligation_id, document_id, user_id) REFERENCES obligations(id, document_id, user_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "tasks",
+      "conname": "chk_task_completion",
+      "definition": "CHECK ((((is_completed = false) AND (completed_at IS NULL)) OR ((is_completed = true) AND (completed_at IS NOT NULL))))"
+    },
+    {
+      "table_name": "tasks",
+      "conname": "fk_tasks_document",
+      "definition": "FOREIGN KEY (document_id, user_id) REFERENCES documents(id, user_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "tasks",
+      "conname": "fk_tasks_obligation",
+      "definition": "FOREIGN KEY (obligation_id, document_id, user_id) REFERENCES obligations(id, document_id, user_id) ON DELETE SET NULL (obligation_id)"
+    },
+    {
+      "table_name": "tasks",
+      "conname": "tasks_id_document_id_user_id_key",
+      "definition": "UNIQUE (id, document_id, user_id)"
+    },
+    {
+      "table_name": "tasks",
+      "conname": "tasks_id_user_id_key",
+      "definition": "UNIQUE (id, user_id)"
+    },
+    {
+      "table_name": "tasks",
+      "conname": "tasks_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "tasks",
+      "conname": "tasks_priority_check",
+      "definition": "CHECK (((priority)::text = ANY ((ARRAY['high'::character varying, 'medium'::character varying, 'low'::character varying])::text[])))"
+    },
+    {
+      "table_name": "tasks",
+      "conname": "tasks_user_id_fkey",
+      "definition": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "task_dependencies",
+      "conname": "chk_no_self_dependency",
+      "definition": "CHECK ((task_id <> depends_on_task_id))"
+    },
+    {
+      "table_name": "task_dependencies",
+      "conname": "fk_dependency_prerequisite",
+      "definition": "FOREIGN KEY (depends_on_task_id, document_id, user_id) REFERENCES tasks(id, document_id, user_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "task_dependencies",
+      "conname": "fk_dependency_task",
+      "definition": "FOREIGN KEY (task_id, document_id, user_id) REFERENCES tasks(id, document_id, user_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "task_dependencies",
+      "conname": "task_dependencies_pkey",
+      "definition": "PRIMARY KEY (task_id, depends_on_task_id)"
+    },
+    {
+      "table_name": "task_dependencies",
+      "conname": "task_dependencies_user_id_fkey",
+      "definition": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE"
+    }
+  ],
+  "policies": [
+    {
+      "tablename": "documents",
+      "policyname": "documents_owner",
+      "roles": [
+        "authenticated"
+      ],
+      "cmd": "SELECT",
+      "qual": "(user_id = ( SELECT auth.uid() AS uid))",
+      "with_check": null
+    },
+    {
+      "tablename": "obligations",
+      "policyname": "obligations_owner",
+      "roles": [
+        "authenticated"
+      ],
+      "cmd": "SELECT",
+      "qual": "(user_id = ( SELECT auth.uid() AS uid))",
+      "with_check": null
+    },
+    {
+      "tablename": "evidence",
+      "policyname": "evidence_owner",
+      "roles": [
+        "authenticated"
+      ],
+      "cmd": "SELECT",
+      "qual": "(user_id = ( SELECT auth.uid() AS uid))",
+      "with_check": null
+    },
+    {
+      "tablename": "tasks",
+      "policyname": "tasks_owner",
+      "roles": [
+        "authenticated"
+      ],
+      "cmd": "SELECT",
+      "qual": "(user_id = ( SELECT auth.uid() AS uid))",
+      "with_check": null
+    },
+    {
+      "tablename": "task_dependencies",
+      "policyname": "task_dependencies_owner",
+      "roles": [
+        "authenticated"
+      ],
+      "cmd": "SELECT",
+      "qual": "(user_id = ( SELECT auth.uid() AS uid))",
+      "with_check": null
+    }
+  ],
+  "columns": [
+    {
+      "table_name": "documents",
+      "column_name": "id",
+      "data_type": "uuid",
+      "column_default": "gen_random_uuid()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "user_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "file_sha256",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "document_type",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "detected_language",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "output_language",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "page_count",
+      "data_type": "integer",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "has_scanned_pages",
+      "data_type": "boolean",
+      "column_default": "false",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "letter_date",
+      "data_type": "date",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "receipt_date",
+      "data_type": "date",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "summary",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "warnings",
+      "data_type": "jsonb",
+      "column_default": "'[]'::jsonb",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "status",
+      "data_type": "character varying",
+      "column_default": "'queued'::character varying",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "current_stage",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "error_code",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "analyzed_at",
+      "data_type": "timestamp with time zone",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "column_default": "now()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "documents",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "column_default": "now()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "id",
+      "data_type": "uuid",
+      "column_default": "gen_random_uuid()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "document_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "obligation_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "user_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "quote",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "page_number",
+      "data_type": "integer",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "verification_status",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "match_score",
+      "data_type": "numeric",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "bounding_boxes",
+      "data_type": "jsonb",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "evidence",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "column_default": "now()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "id",
+      "data_type": "uuid",
+      "column_default": "gen_random_uuid()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "document_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "user_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "local_key",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "title",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "description",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "consequence",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "required_documents",
+      "data_type": "jsonb",
+      "column_default": "'[]'::jsonb",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_type",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_date",
+      "data_type": "date",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_amount",
+      "data_type": "integer",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_unit",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_anchor",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_anchor_date",
+      "data_type": "date",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_anchor_text",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_quote",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "due_date",
+      "data_type": "date",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "deadline_status",
+      "data_type": "character varying",
+      "column_default": "'none'::character varying",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "verification",
+      "data_type": "character varying",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "confidence",
+      "data_type": "numeric",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "sort_order",
+      "data_type": "integer",
+      "column_default": "0",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "column_default": "now()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "obligations",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "column_default": "now()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "task_dependencies",
+      "column_name": "task_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "task_dependencies",
+      "column_name": "depends_on_task_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "task_dependencies",
+      "column_name": "document_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "task_dependencies",
+      "column_name": "user_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "task_dependencies",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "column_default": "now()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "id",
+      "data_type": "uuid",
+      "column_default": "gen_random_uuid()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "document_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "obligation_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "user_id",
+      "data_type": "uuid",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "title",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "description",
+      "data_type": "text",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "priority",
+      "data_type": "character varying",
+      "column_default": "'medium'::character varying",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "is_completed",
+      "data_type": "boolean",
+      "column_default": "false",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "due_date",
+      "data_type": "date",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "sort_order",
+      "data_type": "integer",
+      "column_default": "0",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "completed_at",
+      "data_type": "timestamp with time zone",
+      "column_default": null,
+      "is_nullable": "YES"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "column_default": "now()",
+      "is_nullable": "NO"
+    },
+    {
+      "table_name": "tasks",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "column_default": "now()",
+      "is_nullable": "NO"
+    }
+  ],
+  "indexes": [
+    {
+      "tablename": "documents",
+      "indexname": "documents_pkey",
+      "indexdef": "CREATE UNIQUE INDEX documents_pkey ON public.documents USING btree (id)"
+    },
+    {
+      "tablename": "documents",
+      "indexname": "documents_id_user_id_key",
+      "indexdef": "CREATE UNIQUE INDEX documents_id_user_id_key ON public.documents USING btree (id, user_id)"
+    },
+    {
+      "tablename": "documents",
+      "indexname": "idx_documents_user_id",
+      "indexdef": "CREATE INDEX idx_documents_user_id ON public.documents USING btree (user_id)"
+    },
+    {
+      "tablename": "documents",
+      "indexname": "idx_documents_status",
+      "indexdef": "CREATE INDEX idx_documents_status ON public.documents USING btree (user_id, status)"
+    },
+    {
+      "tablename": "documents",
+      "indexname": "idx_documents_created_at",
+      "indexdef": "CREATE INDEX idx_documents_created_at ON public.documents USING btree (user_id, created_at DESC)"
+    },
+    {
+      "tablename": "documents",
+      "indexname": "idx_documents_global_created_at",
+      "indexdef": "CREATE INDEX idx_documents_global_created_at ON public.documents USING btree (created_at)"
+    },
+    {
+      "tablename": "obligations",
+      "indexname": "obligations_pkey",
+      "indexdef": "CREATE UNIQUE INDEX obligations_pkey ON public.obligations USING btree (id)"
+    },
+    {
+      "tablename": "obligations",
+      "indexname": "obligations_id_user_id_key",
+      "indexdef": "CREATE UNIQUE INDEX obligations_id_user_id_key ON public.obligations USING btree (id, user_id)"
+    },
+    {
+      "tablename": "obligations",
+      "indexname": "obligations_id_document_id_user_id_key",
+      "indexdef": "CREATE UNIQUE INDEX obligations_id_document_id_user_id_key ON public.obligations USING btree (id, document_id, user_id)"
+    },
+    {
+      "tablename": "obligations",
+      "indexname": "obligations_document_id_local_key_key",
+      "indexdef": "CREATE UNIQUE INDEX obligations_document_id_local_key_key ON public.obligations USING btree (document_id, local_key)"
+    },
+    {
+      "tablename": "obligations",
+      "indexname": "idx_obligations_document",
+      "indexdef": "CREATE INDEX idx_obligations_document ON public.obligations USING btree (document_id, user_id)"
+    },
+    {
+      "tablename": "obligations",
+      "indexname": "idx_obligations_due_date",
+      "indexdef": "CREATE INDEX idx_obligations_due_date ON public.obligations USING btree (user_id, due_date)"
+    },
+    {
+      "tablename": "evidence",
+      "indexname": "evidence_pkey",
+      "indexdef": "CREATE UNIQUE INDEX evidence_pkey ON public.evidence USING btree (id)"
+    },
+    {
+      "tablename": "evidence",
+      "indexname": "idx_evidence_obligation",
+      "indexdef": "CREATE INDEX idx_evidence_obligation ON public.evidence USING btree (obligation_id, user_id)"
+    },
+    {
+      "tablename": "evidence",
+      "indexname": "idx_evidence_document",
+      "indexdef": "CREATE INDEX idx_evidence_document ON public.evidence USING btree (document_id, user_id)"
+    },
+    {
+      "tablename": "tasks",
+      "indexname": "tasks_pkey",
+      "indexdef": "CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (id)"
+    },
+    {
+      "tablename": "tasks",
+      "indexname": "tasks_id_user_id_key",
+      "indexdef": "CREATE UNIQUE INDEX tasks_id_user_id_key ON public.tasks USING btree (id, user_id)"
+    },
+    {
+      "tablename": "tasks",
+      "indexname": "tasks_id_document_id_user_id_key",
+      "indexdef": "CREATE UNIQUE INDEX tasks_id_document_id_user_id_key ON public.tasks USING btree (id, document_id, user_id)"
+    },
+    {
+      "tablename": "tasks",
+      "indexname": "idx_tasks_document",
+      "indexdef": "CREATE INDEX idx_tasks_document ON public.tasks USING btree (document_id, user_id)"
+    },
+    {
+      "tablename": "tasks",
+      "indexname": "idx_tasks_obligation",
+      "indexdef": "CREATE INDEX idx_tasks_obligation ON public.tasks USING btree (obligation_id, user_id)"
+    },
+    {
+      "tablename": "tasks",
+      "indexname": "idx_tasks_due_date",
+      "indexdef": "CREATE INDEX idx_tasks_due_date ON public.tasks USING btree (user_id, due_date)"
+    },
+    {
+      "tablename": "task_dependencies",
+      "indexname": "task_dependencies_pkey",
+      "indexdef": "CREATE UNIQUE INDEX task_dependencies_pkey ON public.task_dependencies USING btree (task_id, depends_on_task_id)"
+    },
+    {
+      "tablename": "task_dependencies",
+      "indexname": "idx_task_dependencies_prerequisite",
+      "indexdef": "CREATE INDEX idx_task_dependencies_prerequisite ON public.task_dependencies USING btree (depends_on_task_id, user_id)"
+    }
+  ],
+  "triggers": [
+    {
+      "event_object_table": "documents",
+      "trigger_name": "trg_documents_updated_at",
+      "action_statement": "EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "event_object_table": "obligations",
+      "trigger_name": "trg_obligations_updated_at",
+      "action_statement": "EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "event_object_table": "tasks",
+      "trigger_name": "trg_tasks_updated_at",
+      "action_statement": "EXECUTE FUNCTION set_updated_at()"
+    }
+  ]
+}
