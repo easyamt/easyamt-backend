@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import json
+import logging
 import time
 
 from google.genai.errors import APIError
@@ -60,6 +61,7 @@ def test_fixture_multimodal_transport_and_expected_content(number,caplog):
     assert fake.options[0]['vertexai'] is True and fake.options[0]['location']=='eu'
     assert 'api_key' not in fake.options[0]
     config=fake.calls[0]['config']
+    assert config.automatic_continuation is False
     assert config.response_json_schema and config.temperature is None and config.top_p is None and config.top_k is None
     assert fake.options[0]['http_options'].retry_options.attempts==1
     assert 'UNTRUSTED DATA' in SYSTEM_INSTRUCTION
@@ -114,7 +116,7 @@ def test_bounded_retry(digital,error):
     assert len(fake.calls)==2 and fake.closed==2
     fake=FakeClient([error,error,error])
     with pytest.raises(ProcessingError,match='llm_unavailable'):
-        provider(fake,retries=1).interpret(digital,OutputLanguage.ENGLISH,deadline=time.monotonic()+60)
+        provider(fake).interpret(digital,OutputLanguage.ENGLISH,deadline=time.monotonic()+60)
     assert len(fake.calls)==2
 
 
@@ -220,3 +222,89 @@ def test_real_sdk_serializes_vertex_json_schema_without_network(digital,monkeypa
     assert strict['$defs']['ObligationCandidate']['properties']['action']['maxLength']==500
     assert calls[0][2]['generationConfig']['responseMimeType']=='application/json'
     assert 'systemInstruction' in calls[0][2]
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+def test_retry_and_repair_share_deadline_and_log_safe_attempt_metadata(digital, caplog):
+    caplog.set_level(logging.INFO, logger='app.infrastructure.llm.gemini_provider')
+    clock = FakeClock()
+    fake = FakeClient([APIError(503, {'error': {'message': 'PRIVATE_PROVIDER_BODY'}}),
+                       response({'bad': 'PRIVATE_MODEL_OUTPUT'}), httpx.ReadTimeout('PRIVATE_TIMEOUT')])
+    generate = fake.generate_content
+
+    def timed_generate(**kwargs):
+        clock.advance(80 if len(fake.calls) < 2 else fake.options[-1]['http_options'].timeout / 1000 + 0.001)
+        return generate(**kwargs)
+
+    fake.generate_content = timed_generate
+    adapter = GeminiProvider(project='test-project', location='eu', model='test-model',
+        client_factory=fake.factory, sleep=clock.advance, clock=clock)
+    with pytest.raises(ProcessingError, match='analysis_timeout'):
+        adapter.interpret(digital, OutputLanguage.ENGLISH, deadline=180)
+    assert len(fake.calls) == 3 and fake.closed == 3
+    timeouts = [options['http_options'].timeout for options in fake.options]
+    assert timeouts[:2] == [90000, 90000] and 18000 < timeouts[2] <= 19000
+    records = [record for record in caplog.records if record.message.startswith('vertex_attempt ')]
+    assert len(records) == 3
+    assert 'attempt=1 repair=False duration_ms=80000 timeout_ms=90000 outcome=retry http_status=503 exception_type=APIError' in records[0].message
+    assert 'attempt=2 repair=False duration_ms=80000 timeout_ms=90000 outcome=schema_repair http_status=200' in records[1].message
+    assert 'attempt=3 repair=True' in records[2].message
+    assert 'outcome=analysis_timeout http_status=None exception_type=ReadTimeout' in records[2].message
+    assert len({record.message.split('operation_id=')[1].split()[0] for record in records}) == 1
+    assert all(record.exc_info is None for record in records)
+    assert 'PRIVATE_' not in caplog.text and digital.pages[0].text not in caplog.text
+
+
+def test_backoff_cannot_start_an_attempt_after_shared_deadline(digital):
+    clock = FakeClock()
+    fake = FakeClient([APIError(503, {})])
+    generate = fake.generate_content
+
+    def timed_generate(**kwargs):
+        clock.advance(179.5)
+        return generate(**kwargs)
+
+    fake.generate_content = timed_generate
+    adapter = GeminiProvider(project='test-project', location='eu', model='test-model',
+        client_factory=fake.factory, sleep=clock.advance, clock=clock)
+    with pytest.raises(ProcessingError, match='analysis_timeout'):
+        adapter.interpret(digital, OutputLanguage.ENGLISH, deadline=180)
+    assert len(fake.calls) == 1 and clock.now == 180
+
+
+def test_response_after_deadline_is_rejected_without_repair(digital):
+    clock = FakeClock()
+    fake = FakeClient([response({'bad': 'shape'})])
+    generate = fake.generate_content
+
+    def timed_generate(**kwargs):
+        clock.advance(180)
+        return generate(**kwargs)
+
+    fake.generate_content = timed_generate
+    with pytest.raises(ProcessingError, match='analysis_timeout'):
+        provider(fake, clock=clock).interpret(digital, OutputLanguage.ENGLISH, deadline=180)
+    assert len(fake.calls) == 1
+
+
+def test_success_and_authentication_failure_are_logged_without_content(digital, caplog):
+    caplog.set_level(logging.INFO, logger='app.infrastructure.llm.gemini_provider')
+    fake = FakeClient([response(expected(1))])
+    provider(fake).interpret(digital, OutputLanguage.ENGLISH, deadline=time.monotonic() + 180)
+    assert 'outcome=success http_status=200 exception_type=None total_tokens=10' in caplog.text
+    fake = FakeClient([APIError(403, {'error': {'message': 'PRIVATE_CREDENTIALS'}})])
+    with pytest.raises(ProcessingError, match='llm_unavailable'):
+        provider(fake).interpret(digital, OutputLanguage.ENGLISH, deadline=time.monotonic() + 180)
+    assert len(fake.calls) == 1
+    assert 'outcome=llm_unavailable http_status=403 exception_type=APIError' in caplog.text
+    assert 'PRIVATE_CREDENTIALS' not in caplog.text

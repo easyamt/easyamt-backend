@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.core.settings import Settings
+from app.core.logging import configure_logging
 from app.api.documents import router as documents_router
 from app.api.registration import router as registration_router, RegistrationChecks
 from app.api.tasks import router as tasks_router
@@ -19,6 +20,7 @@ from app.infrastructure.llm.gemini_provider import GeminiProvider
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
+    configure_logging(settings.log_level)
     database = Database(settings.database_url)
     @asynccontextmanager
     async def lifespan(api: FastAPI):

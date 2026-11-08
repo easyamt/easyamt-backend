@@ -63,7 +63,7 @@ def test_processing_failures_and_no_partial_completion(setup_pipeline,failure,co
     user=submit(setup_pipeline)
     if failure=='pdf':reader.extract.side_effect=UploadRejected('invalid_file')
     elif failure=='llm':provider.interpret.side_effect=ProcessingError('llm_unavailable')
-    elif failure=='timeout':pipeline.clock=iter([0,301]).__next__
+    elif failure=='timeout':pipeline.clock=iter([0,pipeline.limits.stale_seconds]).__next__
     elif failure=='persist':repo.complete.side_effect=PersistenceUnavailable
     else:provider.interpret.side_effect=RuntimeError('private document text')
     pipeline.run(user,document.id,b'bytes')
@@ -101,3 +101,19 @@ def test_status_expires_stale_and_is_owner_scoped(setup_pipeline):
     assert repo.expire_stale.call_args.args[2].tzinfo==timezone.utc
     repo.get.return_value=None
     with pytest.raises(DocumentNotFound):pipeline.status(user,document.id)
+
+
+def test_extraction_consumes_the_shared_job_budget(setup_pipeline):
+    pipeline, repo, reader, provider, document = setup_pipeline
+    user = submit(setup_pipeline)
+    elapsed = [0]
+    pipeline.clock = lambda: elapsed[0]
+
+    def extract(_):
+        elapsed[0] += 30
+        return PreparedDocument(())
+
+    reader.extract.side_effect = extract
+    pipeline.run(user, document.id, b'bytes')
+    assert provider.interpret.call_args.kwargs['deadline'] == 180
+    repo.complete.assert_called_once()

@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     google_cloud_project: str = ""
     google_cloud_location: str = ""
     gemini_model: str = ""
-    gemini_timeout_seconds: int = Field(default=60, ge=1, le=120)
-    gemini_max_retries: int = Field(default=2, ge=0, le=3)
+    gemini_timeout_seconds: int = Field(default=90, ge=1, le=120)
+    gemini_max_retries: int = Field(default=1, ge=0, le=3)
     gemini_max_output_tokens: int = Field(default=16000, ge=256, le=32000)
     max_upload_bytes: int = Field(default=5242880, ge=1, le=5242880)
     max_pages: int = Field(default=8, ge=1, le=8)
@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     daily_analyses_per_user: int = Field(default=5, ge=1)
     daily_analyses_global: int = Field(default=200, ge=1)
     max_concurrent_jobs: int = Field(default=2, ge=1, le=2)
-    pipeline_stale_after_seconds: int = Field(default=300, ge=1, le=300)
+    pipeline_stale_after_seconds: int = Field(default=180, ge=1, le=300)
     daily_chat_messages_per_user: int = Field(default=50, ge=1, le=10000)
     chat_max_message_chars: int = Field(default=1000, ge=1, le=10000)
     chat_max_history_turns: int = Field(default=10, ge=0, le=100)
