@@ -40,6 +40,18 @@ class Database:
         if self.engine is not None:
             self.engine.dispose()
 
+    def email_exists(self, email: str) -> bool:
+        """Read only the existence flag; never fetch passwords or user records."""
+        if self.engine is None:
+            raise PersistenceUnavailable
+        try:
+            with self.engine.connect() as connection:
+                return bool(connection.execute(text(
+                    "SELECT EXISTS (SELECT 1 FROM auth.users WHERE lower(email) = lower(:email))"
+                ), {"email": email}).scalar_one())
+        except SQLAlchemyError:
+            raise PersistenceUnavailable from None
+
     @contextmanager
     def documents(self):
         """Commit before the route returns; rollback on any failed operation."""
