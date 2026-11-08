@@ -10,6 +10,7 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - Liveness and database readiness endpoints.
 - Output-language identifiers: English (default), German and Spanish.
 - Vertex AI configuration fields for project, location and ADC with an attached Cloud Run service account.
+<<<<<<< HEAD
 - Supabase JWT verification through public JWKS: signature, issuer, audience, expiration and UUID user identity.
 - Authenticated document-record creation, listing, retrieval and deletion with explicit ownership checks.
 - Catalog-derived manual SQL baselines and read-only schema compatibility verification.
@@ -19,6 +20,9 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - Atomic persistence of candidate obligations/evidence, owner-scoped analysis/status, quotas and stale-job recovery.
 
 Phases one and two are implemented in this checkout; releasing them still requires the normal reviewed deployment. The JSON metadata endpoint remains unchanged. Use the separate multipart upload for processing; its candidate results are not legally or deterministically verified. See [phase two](docs/phase-two-backend.md).
+=======
+- Automated tests for startup, readiness and configuration.
+>>>>>>> 939a65438673ccc4b1c06b9cfd8e4ee8e1b5504f
 
 ## Project structure
 
@@ -1103,6 +1107,14 @@ The reference Cloud Run service is private. A Supabase session token does not sa
 The backend deployment target is Cloud Run in `europe-west3`; the frontend remains on Vercel. Attach `easyamt-backend@PROJECT_ID.iam.gserviceaccount.com` with `roles/aiplatform.user`. ADC uses that identity automatically; no Google JSON key, external federation or `GOOGLE_APPLICATION_CREDENTIALS` variable is required in production.
 
 See [Cloud Run deployment](docs/cloud-run.md) and the [deployment template](deploy/cloud-run.yaml). The implemented in-process background pipeline requires CPU always allocated and one minimum/maximum instance, with idle costs. Public ingress requires a separate decision; JWT/document-record compatibility is described in [phase one](docs/phase-one-backend.md), and PDF candidate processing in [phase two](docs/phase-two-backend.md).
+
+Automatic releases use [cloudbuild.yaml](cloudbuild.yaml): a push to `main` triggers Cloud Build, container tests, image publication and private Cloud Run deployment. The build account `easyamt-cloud-build` is separate from the runtime account `easyamt-backend`. See the deployment guide for the regional GitHub connection/trigger and required IAM permissions. Runtime secrets/model/CORS are configured separately and preserved across releases.
+
+Cloud Run and Artifact Registry use `europe-west3`. Gemini 3.8 Flash inference uses `GOOGLE_CLOUD_LOCATION=eu` (the EU multi-region endpoint). Cloud Build configures these independently through `_REGION` and `_VERTEX_LOCATION`; it does not move the backend or fall back to global.
+
+The backend deployment target is Cloud Run in `europe-west3`; the frontend remains on Vercel. Attach `easyamt-backend@PROJECT_ID.iam.gserviceaccount.com` with `roles/aiplatform.user`. ADC uses that identity automatically; no Google JSON key, external federation or `GOOGLE_APPLICATION_CREDENTIALS` variable is required in production.
+
+See [Cloud Run deployment](docs/cloud-run.md) and the [deployment template](deploy/cloud-run.yaml). The MVP background pipeline requires CPU always allocated and one minimum/maximum instance, with idle costs. Public ingress requires a separate decision; the PDF/LLM pipeline and JWT verification remain pending.
 
 Automatic releases use [cloudbuild.yaml](cloudbuild.yaml): a push to `main` triggers Cloud Build, container tests, image publication and private Cloud Run deployment. The build account `easyamt-cloud-build` is separate from the runtime account `easyamt-backend`. See the deployment guide for the regional GitHub connection/trigger and required IAM permissions. Runtime secrets/model/CORS are configured separately and preserved across releases.
 

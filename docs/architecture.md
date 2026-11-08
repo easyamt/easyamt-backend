@@ -32,14 +32,24 @@ Developer API keys are removed from settings. Vertex mode is enforced.
 Project, EU Vertex location and model are explicit configuration. Cloud Run hosts the backend in europe-west3; Gemini 3.8 Flash inference uses the EU multi-region location eu. These locations are separate: europe-west3 is not an available inference endpoint for this model. The SDK selects aiplatform.eu.rep.googleapis.com for eu; no global fallback is allowed. Model access and residency conditions must still be verified for the chosen project.
 Authentication uses ADC: developer OAuth locally; the attached easyamt-backend service account and metadata service provide short-lived credentials on Cloud Run.
 The runtime account has roles/aiplatform.user in the Vertex project. Its attachment and IAM permissions are deployment configuration, not application token-exchange code. Google service-account JSON keys and Workload Identity Federation are not part of this runtime architecture; GOOGLE_APPLICATION_CREDENTIALS must be absent on Cloud Run.
+<<<<<<< HEAD
 See [Vertex setup](vertex-ai.md). A runtime-ADC synthetic request has succeeded at eu; credit eligibility/consumption must be checked separately in billing reports.
+=======
+See [Vertex setup](vertex-ai.md). No live cloud connection or credit eligibility has been verified.
+>>>>>>> 939a65438673ccc4b1c06b9cfd8e4ee8e1b5504f
 There is no Developer API or Google API-key fallback because the project explicitly requires Vertex AI.
 
 ## Deployment view
 
+<<<<<<< HEAD
 The React + TypeScript frontend is hosted on Vercel; its intended API flow sends the user's Supabase bearer JWT to FastAPI on Cloud Run over HTTPS. The deployed service remains private until a separate access decision. Private testing requires Google invocation authorization in addition to the Supabase token. Supabase Auth and PostgreSQL remain unchanged. PyMuPDF and structured Gemini processing now exist within the established backend boundaries; deterministic evidence/date/NetworkX logic remains deferred.
 
 The source backend calls Gemini through Vertex AI using ADC and its attached service account; the phase-two source has not been released by this implementation. Supabase authentication identifies the user; the Cloud Run service identity authorizes the backend's Google API calls. These are separate identities.
+=======
+The React + TypeScript frontend is hosted on Vercel and calls FastAPI on Cloud Run over HTTPS with the user's Supabase bearer JWT. Supabase Auth and PostgreSQL remain unchanged. PyMuPDF, Pydantic and NetworkX remain inside the backend.
+
+The backend calls Gemini through Vertex AI using ADC and its attached service account. Supabase authentication identifies the user; the Cloud Run service identity authorizes the backend's Google API calls. These are separate identities.
+>>>>>>> 939a65438673ccc4b1c06b9cfd8e4ee8e1b5504f
 
 The MVP retains one uvicorn worker and one backend instance. Cloud Run must use instance-based billing / CPU always allocated, min instances 1 and max instances 1 so work can continue after the upload returns 202. These deployment constraints preserve ADR-006 and the in-memory concurrency cap; idle charges apply. Restarts and revision replacements can still interrupt jobs; the existing persisted status, watchdog and retry behavior remain required. A durable queue remains a future step.
 
