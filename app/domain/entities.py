@@ -84,6 +84,7 @@ class Interpretation:
     obligations: tuple[dict[str, Any], ...] = field(repr=False)
     uncertainties: tuple[dict[str, str], ...] = field(repr=False)
     page_texts: tuple[dict[str, Any], ...] = field(repr=False)
+    validation_warnings: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -3,7 +3,8 @@ from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+import re
 
 from app.domain.entities import DocumentState, OutputLanguage
 
@@ -19,6 +20,25 @@ class UploadOptions(BaseModel):
     model_config = ConfigDict(extra='forbid')
     output_language: OutputLanguage | None = None
     receipt_date: date | None = None
+
+
+class AnchorUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    receipt_date: date | None = None
+    letter_date: date | None = None
+
+    @field_validator('receipt_date', 'letter_date', mode='before')
+    @classmethod
+    def iso_date_only(cls, value):
+        if value is not None and (not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value)):
+            raise ValueError('Use an ISO calendar date or null')
+        return value
+
+    @model_validator(mode='after')
+    def require_change(self):
+        if not self.model_fields_set:
+            raise ValueError('Supply at least one anchor field')
+        return self
 
 
 class DocumentOut(BaseModel):
@@ -55,21 +75,22 @@ class CandidateEvidenceOut(BaseModel):
     id: UUID
     page: int
     quote: str
-    verification: str
-    match_score: float | None
+    verification: Literal['verified', 'page_only', 'unverified']
+    match_score: float | None = Field(ge=0, le=100)
     boxes: list[dict[str, float]] | None
 
 
 class CandidateDeadlineOut(BaseModel):
-    kind: str
+    kind: Literal['none', 'absolute', 'relative']
     date: date | None
     amount: int | None
     unit: str | None
     anchor: str | None
     anchor_text: str | None
     quote: str | None
-    status: str
+    status: Literal['none', 'resolved', 'needs_anchor', 'unresolvable']
     due_date: date | None
+    overdue: bool = False
 
 
 class CandidateObligationOut(BaseModel):
@@ -83,7 +104,7 @@ class CandidateObligationOut(BaseModel):
     payment_text: str | None
     confidence_label: str | None
     deadline: CandidateDeadlineOut
-    verification: str | None
+    verification: Literal['verified', 'page_only', 'unverified'] | None
     evidence: list[CandidateEvidenceOut]
 
 
@@ -92,3 +113,9 @@ class DocumentAnalysisOut(BaseModel):
     document: DocumentOut
     obligations: list[CandidateObligationOut]
     interpretation_verified: Literal[False] = False
+
+
+class DocumentDetailOut(DocumentOut):
+    obligations: list[CandidateObligationOut]
+    interpretation_verified: Literal[False] = False
+    tasks: list[Any] = Field(default_factory=list, description='Task planning belongs to phase four.')

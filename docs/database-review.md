@@ -23,10 +23,12 @@ The disposable PostgreSQL tests reconstruct/reapply the baseline with preserved 
 
 ## Deferred work
 
+Phase-three follow-up: the existing evidence/deadline columns and constraints support the implementation without DDL. The adapter now maps verification/coordinates and explicitly converts SQL match_score 0..1 to API 0..100; it persists resolved deadlines/anchor dates. Owner-scoped PATCH recalculation, rollback and fuzzy score conversion passed with disposable PostgreSQL. See [phase-three validation](phase-three-backend.md). This follow-up did not reinspect or mutate production records.
+
 - Numeric confidence still needs an explicit domain/API contract; it is not automatically a calibrated probability.
 - Future adapters must map page_number/page, bounding_boxes/boxes, sort_order/position, verification_status/verification and is_completed/todo-or-done deliberately.
-- Future match_score conversion from stored 0..1 to API 0..100 must be explicit.
+- The implemented match_score conversion must be preserved when adapters change.
 - The proposed status/updated_at watchdog index is absent and remains deferred with watchdog implementation.
-- Behavioral evidence/deadline/task processing, complete function/grant audits and production session/invocation release verification remain separate work.
+- Task planning, complete function/grant audits and production session/invocation release verification remain separate work.
 
 The [catalog snapshot](database-inspection.json) contains schema metadata only. Readiness checks connectivity, not full schema compatibility, user isolation or Vertex availability.

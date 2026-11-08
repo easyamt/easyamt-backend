@@ -13,7 +13,7 @@ Reviewed against SAD v1.3, [the current architecture](architecture.md), [phase o
 - Authenticated PDF upload, bounded per-page extraction/rendering, fused Vertex interpretation and atomic candidate persistence, with status/analysis routes.
 - Five synthetic PDF fixtures exercised by real local extraction and mocked-model API/PostgreSQL tests. See [phase-two commands](#j-phase-two-upload-and-candidate-analysis).
 
-**Not available:** deterministic evidence validation, deadline calculation, task planning, anchor/task updates or account deletion through EasyAmt. A phase-one JSON metadata record still stays `queued`; use the separate phase-two upload route to schedule interpretation. Do not send multipart data to phase one's JSON creation route or interpret `201` as analysis. Candidate interpretation is not legal/evidence verification, and live PDF model quality has not been demonstrated by mocked tests.
+**Implemented in phase three:** deterministic digital evidence validation, calendar deadline resolution and owner-scoped anchor updates; see section K. Task planning/updates and account deletion remain outside this phase. A phase-one JSON metadata record still stays `queued`; use the separate upload route to schedule processing. Do not send multipart data to the JSON creation route or interpret `201` as analysis. Matching a quote does not verify the model's interpretation or legal accuracy.
 
 Source and deployment can differ. At verification on **2026-11-07**, local OpenAPI included the four document operations, while Cloud Run revision `easyamt-backend-00008-bql` exposed only health/readiness routes. The phase-one source had not been released there. Always inspect the target's OpenAPI before trying CRUD; section F shows how.
 
@@ -173,7 +173,7 @@ Paste these functions once into **terminal 2**. They use `Invoke-WebRequest -Use
 ```powershell
 function Invoke-TestHttp {
     param(
-        [Parameter(Mandatory=$true)][ValidateSet('GET','POST','DELETE')][string]$Method,
+        [Parameter(Mandatory=$true)][ValidateSet('GET','POST','PATCH','DELETE')][string]$Method,
         [Parameter(Mandatory=$true)][string]$Uri,
         [hashtable]$Headers = @{},
         [object]$Body = $null
@@ -797,6 +797,8 @@ Manual signup/login/email confirmation and real-service CRUD are documented acce
 
 ## J. Phase-two upload and candidate analysis
 
+This section retains the phase-two delivery and validation history. Current uploads additionally perform deterministic evidence matching and date resolution as described in section K; statements below about always-unverified evidence and null due dates describe phase two before that extension.
+
 The historical phase-one record above is retained; phase two now adds processing. Its source has not been deployed by this implementation. Confirm `/v1/documents/upload` and the status/analysis routes in the **target's** OpenAPI before using them. Existing JSON metadata creation still returns 201 and never calls Vertex. New multipart upload returns 202 and schedules a potentially **billable** request to Vertex. Run manual uploads against real ADC only after explicit approval to consume those resources; they are not part of the offline instructions.
 
 ### J1. Runtime prerequisites and configuration
@@ -958,6 +960,8 @@ These live tests check structure **and** a small human-reviewed semantic contrac
 
 ### J7. Implementation validation record
 
+This is the historical record of the initial implementation. The separate 2026-11-08 local and live results are recorded in J8 and the linked complete report; its PostgreSQL skips do not reproduce the earlier PostgreSQL/container run.
+
 Initial baseline before phase-two edits: 94 tests passed with disposable PostgreSQL (85 passed/nine skipped without it), dependencies consistent. The pipeline uses the existing schema; live catalog metadata was inspected without reading application records or applying DDL.
 
 Two correction cycles were completed: PostgreSQL revealed that absent evidence boxes needed **SQL NULL**, not JSON scalar null; the ORM mapping was fixed without relaxing its CHECK. A new SDK serialization test then corrected its incorrect region-in-relative-path assumption by asserting the actual EU base URL and publisher-relative path. Targeted tests and the full regressions were rerun after each correction.
@@ -975,8 +979,180 @@ The initial implementation record above predates the authorized live follow-up b
 
 ### J8. Authorized live PDF correction and verification — 2026-11-08
 
+The [complete validation and correction record, in Spanish](phase-two-validation-2026-11-08.md) includes the initial merge-conflict blockers, environment selection, diagnostic evidence, changed files, per-run results, fixture assertions, reproduction commands and remaining acceptance checks.
+
 Local ADC successfully called `gemini-3.8-flash` at `eu`, but the full Pydantic generation schema caused `400 INVALID_ARGUMENT` for all five synthetic PDFs. The adapter now sends a structural schema while retaining every strict local validation rule. Removing only string constraints did not resolve the error; removing the combined range/count/format constraints from the generation schema did. The ordinary SDK serialization test covers the projected wire schema, and additional validation cases retain action/evidence lengths, relative amount bounds and the obligation-count limit.
 
 With that correction, the five-case live suite reported **4 passed, 1 failed**. Every request returned a structurally valid interpretation; case five failed its existing semantic assertion because review warnings were empty. Prompt `phase2-v2` now explicitly requests cancelled-payment and hostile-instruction warnings. A focused real rerun of case five reported **1 passed, 4 deselected**. All five synthetic cases therefore passed across these runs; this does not claim a single five-pass run with the final prompt or prove general semantic accuracy.
 
 Final ordinary regression result: **167 passed, 16 skipped, 5 deselected**. The PostgreSQL cases were skipped because no disposable `INTEGRATION_DATABASE_URL` was configured. The focused offline phase-two suite reported **82 passed**. Live checks used only the existing synthetic PDFs and made no production database writes or deployment changes.
+
+## K. Phase-three evidence and deadlines
+
+The implementation and final report are in [phase-three-backend.md](phase-three-backend.md). No new paid Gemini call is needed to test the deterministic engines. Existing phase-two live results remain historical, separate evidence of model connectivity.
+
+### K1. Focused deterministic checks
+
+From the repository root, select the Python environment with the updated requirements. The validation session used `tmp/validation-venv/Scripts/python.exe`; a fresh setup can use A1's `.venv`.
+
+```powershell
+$PhaseThreePython = '.\.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $PhaseThreePython)) { $PhaseThreePython = '.\tmp\validation-venv\Scripts\python.exe' }
+if (-not (Test-Path -LiteralPath $PhaseThreePython)) { throw 'Create an environment and install requirements.txt first.' }
+& $PhaseThreePython -m pytest -q tests/unit/test_evidence_validator.py tests/unit/test_deadline_resolver.py tests/unit/test_validation_stage.py tests/unit/test_pipeline.py tests/integration/test_pdf_upload.py
+if ($LASTEXITCODE -ne 0) { throw 'Phase-three deterministic tests failed.' }
+```
+
+The tests cover exact/fuzzy matching, Unicode and original offsets, whitespace, dehyphenation, short/missing quotes, adjacent-page correction, scans, mixed evidence, invalid coordinates, multiline/rotated boxes, false positives involving numbers or negation, weakest verification, absolute/relative dates, clamping/leap years/overflow, missing anchors, unsupported cases, timezone boundaries, API ownership and rollback. Model transport is mocked; PDF parsing, JWT signatures and SQL adapters are real.
+
+### K2. PostgreSQL and coverage from PowerShell 5.1
+
+Use a new disposable container with a name unused by another task. This example publishes a randomly allocated loopback-only port. The password below is synthetic and belongs only to this test container. Never substitute Supabase's `DATABASE_URL` into the test URL.
+
+```powershell
+$PhaseThreeDbName = 'easyamt-phase3-pg'
+$PreviousIntegrationUrl = $env:INTEGRATION_DATABASE_URL
+$PreviousBillableFlag = $env:EASYAMT_ALLOW_BILLABLE_TESTS
+$PreviousCoverageFile = $env:COVERAGE_FILE
+$PhaseThreeStarted = $false
+try {
+    docker run --rm --detach --name $PhaseThreeDbName -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=easyamt-phase3-only -e POSTGRES_DB=easyamt_phase3_test -p '127.0.0.1::5432' postgres:17.11
+    if ($LASTEXITCODE -ne 0) { throw 'Disposable PostgreSQL creation failed.' }
+    $PhaseThreeStarted = $true
+    $PhaseThreeReady = $false
+    for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
+        docker exec $PhaseThreeDbName pg_isready -U postgres -d easyamt_phase3_test | Out-Null
+        if ($LASTEXITCODE -eq 0) { $PhaseThreeReady = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $PhaseThreeReady) { throw 'Disposable PostgreSQL was not ready.' }
+    $PhaseThreePort = (docker port $PhaseThreeDbName 5432).Trim()
+    if ($LASTEXITCODE -ne 0 -or $PhaseThreePort -notmatch '^127\.0\.0\.1:\d+$') { throw 'Invalid disposable database port.' }
+    $env:INTEGRATION_DATABASE_URL = 'postgresql+psycopg://postgres:easyamt-phase3-only@' + $PhaseThreePort + '/easyamt_phase3_test'
+    Remove-Item Env:EASYAMT_ALLOW_BILLABLE_TESTS -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path 'tmp/phase3-validation' -Force | Out-Null
+    $env:COVERAGE_FILE = (Join-Path (Get-Location) 'tmp/phase3-validation/.coverage')
+    & $PhaseThreePython -m coverage run -m pytest -q
+    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL regression suite failed.' }
+    & $PhaseThreePython -m coverage report
+    if ($LASTEXITCODE -ne 0) { throw 'Domain/application coverage is below 100 percent.' }
+    & $PhaseThreePython -m coverage html -d tmp/phase3-validation/htmlcov
+    if ($LASTEXITCODE -ne 0) { throw 'Coverage HTML generation failed.' }
+} finally {
+    if ($PhaseThreeStarted) { docker stop $PhaseThreeDbName | Out-Null }
+    if ($null -eq $PreviousIntegrationUrl) { Remove-Item Env:INTEGRATION_DATABASE_URL -ErrorAction SilentlyContinue }
+    else { $env:INTEGRATION_DATABASE_URL = $PreviousIntegrationUrl }
+    if ($null -eq $PreviousBillableFlag) { Remove-Item Env:EASYAMT_ALLOW_BILLABLE_TESTS -ErrorAction SilentlyContinue }
+    else { $env:EASYAMT_ALLOW_BILLABLE_TESTS = $PreviousBillableFlag }
+    if ($null -eq $PreviousCoverageFile) { Remove-Item Env:COVERAGE_FILE -ErrorAction SilentlyContinue }
+    else { $env:COVERAGE_FILE = $PreviousCoverageFile }
+}
+```
+
+The PostgreSQL fixture creates test-only Auth scaffolding and applies the existing three baseline SQL files. It checks real CHECKs, composite owner FKs and RLS, atomic persistence, anchor rollback and the conversion between SQL score 0–1 and API score 0–100. The database has a `_test` suffix and no production fallback.
+
+### K3. Running the built image with PostgreSQL
+
+This independent example creates its own disposable database, so K2's cleanup can finish first. Tests/migrations/config are mounted read-only; the output directory is writable. No `.env`, Google ADC or production secret is mounted. This exercises the application copied into the image, rather than mounting host application code. Select an unused container name if the example name is already occupied.
+
+```powershell
+$PhaseThreeRepo = (Get-Location).Path
+New-Item -ItemType Directory -Path 'tmp/phase3-validation' -Force | Out-Null
+$PhaseThreeImageDb = 'easyamt-phase3-container-pg'
+$PhaseThreeImageDbStarted = $false
+try {
+docker run --rm --detach --name $PhaseThreeImageDb -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=easyamt-phase3-only -e POSTGRES_DB=easyamt_phase3_test postgres:17.11
+if ($LASTEXITCODE -ne 0) { throw 'Container database creation failed.' }
+$PhaseThreeImageDbStarted = $true
+$PhaseThreeImageDbReady = $false
+for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
+    docker exec $PhaseThreeImageDb pg_isready -U postgres -d easyamt_phase3_test | Out-Null
+    if ($LASTEXITCODE -eq 0) { $PhaseThreeImageDbReady = $true; break }
+    Start-Sleep -Seconds 1
+}
+if (-not $PhaseThreeImageDbReady) { throw 'Container database was not ready.' }
+docker build -t easyamt-backend:phase3 .
+if ($LASTEXITCODE -ne 0) { throw 'Phase-three image build failed.' }
+$PhaseThreeDockerArgs = @(
+    'run', '--rm', ('--network=container:' + $PhaseThreeImageDb), '--entrypoint=python',
+    '--env', 'INTEGRATION_DATABASE_URL=postgresql+psycopg://postgres:easyamt-phase3-only@127.0.0.1:5432/easyamt_phase3_test',
+    '--env', 'COVERAGE_FILE=/validation/.coverage.container',
+    '--volume', ($PhaseThreeRepo + '/tests:/app/tests:ro'),
+    '--volume', ($PhaseThreeRepo + '/migrations:/app/migrations:ro'),
+    '--volume', ($PhaseThreeRepo + '/pyproject.toml:/app/pyproject.toml:ro'),
+    '--volume', ($PhaseThreeRepo + '/test_vertex.py:/app/test_vertex.py:ro'),
+    '--volume', ($PhaseThreeRepo + '/tmp/phase3-validation:/validation'),
+    'easyamt-backend:phase3'
+)
+docker @PhaseThreeDockerArgs -m coverage run -m pytest -q -p no:cacheprovider
+if ($LASTEXITCODE -ne 0) { throw 'Container regression suite failed.' }
+docker @PhaseThreeDockerArgs -m coverage report
+if ($LASTEXITCODE -ne 0) { throw 'Container coverage gate failed.' }
+docker @PhaseThreeDockerArgs -m pip check
+if ($LASTEXITCODE -ne 0) { throw 'Container dependency consistency failed.' }
+} finally {
+    if ($PhaseThreeImageDbStarted) { docker stop $PhaseThreeImageDb | Out-Null }
+}
+```
+
+The image database exposes no host port; the test container shares its network namespace. Its own `finally` cleanup stops only the database it created. The runtime base is pinned to Python 3.13.9; host validation also passed on the existing Python 3.14 environment.
+
+### K4. Reading evidence and updating receipt_date through HTTP
+
+Reuse A5's `Invoke-TestHttp` helper, now accepting `PATCH`, and B's private `$HeadersA`/`$HeadersB` for two distinct synthetic users. Use one completed synthetic upload belonging to A, such as `$UploadDocumentId` from J2. A new real upload still calls Vertex and consumes resources; updating an existing document's anchors does not. Keep the usual private Cloud Run proxy if required by the target deployment.
+
+```powershell
+$PhaseThreeDocumentId = $UploadDocumentId
+$PhaseThreePath = $BaseUrl + '/v1/documents/' + $PhaseThreeDocumentId
+$Before = Invoke-TestHttp -Method GET -Uri ($PhaseThreePath + '/analysis') -Headers $HeadersA
+Assert-HttpStatus $Before 200
+$BeforeEvidenceIds = @($Before.Json.obligations | ForEach-Object { $_.evidence | ForEach-Object { $_.id } })
+$Updated = Invoke-TestHttp -Method PATCH -Uri ($PhaseThreePath + '/anchors') -Headers $HeadersA -Body @{ receipt_date = '2026-11-08' }
+Assert-HttpStatus $Updated 200
+if ($Updated.Json.id -ne $PhaseThreeDocumentId) { throw 'Unexpected document returned.' }
+$After = Invoke-TestHttp -Method GET -Uri ($PhaseThreePath + '/analysis') -Headers $HeadersA
+Assert-HttpStatus $After 200
+$AfterEvidenceIds = @($After.Json.obligations | ForEach-Object { $_.evidence | ForEach-Object { $_.id } })
+if (($BeforeEvidenceIds -join ',') -ne ($AfterEvidenceIds -join ',')) { throw 'Evidence identities changed.' }
+$Denied = Invoke-TestHttp -Method PATCH -Uri ($PhaseThreePath + '/anchors') -Headers $HeadersB -Body @{ receipt_date = '2026-11-09' }
+Assert-HttpStatus $Denied 404
+$After.Json.obligations | Select-Object local_id, verification,
+    @{Name='deadline_status';Expression={$_.deadline.status}},
+    @{Name='due_date';Expression={$_.deadline.due_date}},
+    @{Name='overdue';Expression={$_.deadline.overdue}}
+```
+
+The PATCH response contains flat document metadata plus obligations; GET analysis keeps its existing nested `document` field. Receipt-relative deadlines recompute. Absolute dates stay fixed. Letter-relative deadlines use `letter_date`; supply it through PATCH only if it is missing. Sending `{receipt_date=$null}` clears receipt and restores `needs_anchor` for affected relative deadlines. Unknown `other` anchors and business days remain `unresolvable` with explicit warnings. Requests to non-completed documents return 409; invalid/extra fields or overwriting a known letter date return 422. Keep response variables private; do not dump tokens, full analysis/quotes or HTTP bodies into shared logs.
+
+`verified` means a digital quote was located with valid boxes, `page_only` means only the visual page is independently known, and `unverified` means insufficient evidence. `resolved` means arithmetic/date parsing succeeded, `needs_anchor` means a required receipt/letter date is missing and `none` means no deadline. `interpretation_verified=false` continues to distinguish textual matching from semantic/legal verification.
+
+### K5. Phase-three validation record
+
+The baseline was **167 ordinary passes, 16 PostgreSQL skips and 5 live deselections**. The final local PostgreSQL run and final Python 3.13.9 image each passed **286 tests, zero failed, 5 live deselected**, with **100% line and branch coverage** for implemented domain/application code. All 19 PostgreSQL cases were enabled. No implemented branch was excluded. PostgreSQL-only cases passed against the real disposable SQL constraints and owner-scoped API under a bypass-capable test login. Dependency consistency passed locally and in the image.
+
+Correction cycles included the `receipt_date`/`receipt` mismatch caught by recalc and rollback tests, empty usable digital text and full Unicode normalization, an indentation error while appending a PostgreSQL test, and deliberate updates to the old phase-two assertions that always expected unverified evidence/null due dates. Those assertions now check concrete SAD phase-three behavior for the same PDFs; authentication, quotas, rollback, data minimisation and no-task assertions were retained.
+
+The initial offline verification made no real Vertex request, production write, cloud configuration change or deployment. Its tests use human-authored candidate fixtures. The separately authorized real-model follow-up is recorded in K6. Existing completed records cannot be automatically reverified without their discarded PDF; anchor changes recalculate affected stored relative mentions but do not reprocess evidence. Planning and task-date propagation remain phase four.
+
+### K6. Authorized Vertex follow-up with phase-three validation
+
+On 2026-11-08, the user explicitly authorized real Vertex tests. The existing five-case live suite now feeds each real interpretation through `validate_interpretation`, in addition to retaining its original semantic checks. One real response per case is reused for all downstream checks; the verification/date engines do not call Gemini.
+
+The complete suite passed **5 tests, zero failures, in 78.12 seconds**, using local ADC, `gemini-3.8-flash`, `eu` and prompt `phase2-v2`. PDF 1 yielded one verified evidence; PDF 2 three page-only items; PDF 3 one verified and one page-only item; PDF 4 one verified and two unverified items; PDF 5 one verified item. All absolute deadline checks passed; PDF 4 retained its unsupported `other` deadline as unresolvable. Its two rejected citations remained unverified with `evidence_meaning_mismatch` and no boxes. Passing the suite does not assert that every quote is verified or that the model's interpretation is legally correct.
+
+To reproduce with the environment selected in K1, this example is billable and uses the same explicit gate and limits as J6:
+
+```powershell
+New-Item -ItemType Directory -Path 'tmp/phase3-validation' -Force | Out-Null
+$PreviousBillableFlag = $env:EASYAMT_ALLOW_BILLABLE_TESTS
+try {
+    $env:EASYAMT_ALLOW_BILLABLE_TESTS = '1'
+    & $PhaseThreePython -m pytest -q -m live tests/live/test_vertex_pdf.py --tb=short -o junit_family=xunit1 --junitxml=tmp/phase3-validation/vertex-live.xml
+    if ($LASTEXITCODE -ne 0) { throw 'Live phase-three checks failed; inspect before another paid run.' }
+} finally {
+    if ($null -eq $PreviousBillableFlag) { Remove-Item Env:EASYAMT_ALLOW_BILLABLE_TESTS -ErrorAction SilentlyContinue }
+    else { $env:EASYAMT_ALLOW_BILLABLE_TESTS = $PreviousBillableFlag }
+}
+```
+
+Each test records a `phase_three_summary` JUnit property with fixture name, model/location, counts of obligation/evidence/deadline states and deterministic warning codes. The metadata does not include document text, raw model responses or credentials. The live run exercises the reader/provider and pure engines; it does not write those responses to Supabase production or replace the real-user HTTP/storage acceptance procedure. No additional paid rerun followed the successful five-case run.

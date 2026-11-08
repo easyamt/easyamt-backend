@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app.domain.errors import AuthenticationUnavailable, DocumentNotFound, PersistenceUnavailable, Unauthorized
 from app.schemas.api import Problem
-from app.domain.errors import DocumentNotReady, UploadRejected
+from app.domain.errors import DocumentNotReady, InvalidAnchors, UploadRejected
 
 
 def install_problem_handlers(api: FastAPI) -> None:
@@ -36,6 +36,7 @@ def install_problem_handlers(api: FastAPI) -> None:
         return response(404, "not_found", "Document not found", "The document was not found.")
 
     @api.exception_handler(RequestValidationError)
+    @api.exception_handler(InvalidAnchors)
     async def invalid_request(request: Request, exc: RequestValidationError):
         return response(422, "validation_error", "Invalid request", "The request does not match the documented schema.")
 

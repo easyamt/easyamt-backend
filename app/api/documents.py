@@ -12,13 +12,15 @@ from app.application.use_cases import DocumentUseCases
 from app.domain.entities import OutputLanguage
 from app.schemas.api import DocumentCreate, DocumentOut
 from app.schemas.api import DocumentAnalysisOut, UploadOptions
+from app.schemas.api import AnchorUpdate, DocumentDetailOut
 from app.domain.errors import UploadRejected
 
 router = APIRouter(prefix="/v1/documents", tags=["documents"], responses=problem_responses(401, 422, 503))
 
 
 def _use_cases(request: Request, repository) -> DocumentUseCases:
-    return DocumentUseCases(repository, OutputLanguage(request.app.state.settings.default_output_language))
+    settings = request.app.state.settings
+    return DocumentUseCases(repository, OutputLanguage(settings.default_output_language), app_timezone=settings.app_timezone)
 
 
 @router.post("", response_model=DocumentOut, status_code=status.HTTP_201_CREATED,
@@ -42,7 +44,7 @@ def list_documents(
 
 @router.post('/upload', response_model=DocumentOut, status_code=202,
              responses=problem_responses(400, 413, 415, 429),
-             summary='Submit a PDF for candidate interpretation (no legal/evidence verification)',
+             summary='Submit a PDF for interpretation, digital evidence matching and deadline resolution',
              openapi_extra={'requestBody': {'required': True, 'content': {'multipart/form-data': {'schema': {
                  'type': 'object', 'required': ['file'], 'additionalProperties': False,
                  'properties': {'file': {'type': 'string', 'format': 'binary'},
@@ -80,7 +82,15 @@ def document_status(document_id: UUID, request: Request, user: CurrentUser):
 def document_analysis(document_id: UUID, request: Request, user: CurrentUser):
     request.app.state.pipeline.status(user.id, document_id)
     with document_transaction(request) as repository:
-        return repository.analysis(user.id, document_id)
+        return _use_cases(request, repository).analysis(user.id, document_id)
+
+
+@router.patch('/{document_id}/anchors', response_model=DocumentDetailOut, responses=problem_responses(404, 409),
+              summary='Update receipt date or supply a missing letter date; recompute deadlines without inference')
+def update_document_anchors(document_id: UUID, body: AnchorUpdate, request: Request, user: CurrentUser):
+    with document_transaction(request) as repository:
+        analysis = _use_cases(request, repository).set_anchors(user.id, document_id, body.model_dump(exclude_unset=True))
+        return {**DocumentOut.model_validate(analysis.document).model_dump(), 'obligations': analysis.obligations}
 
 
 @router.get("/{document_id}", response_model=DocumentOut, responses=problem_responses(404))

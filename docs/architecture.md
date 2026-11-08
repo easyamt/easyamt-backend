@@ -7,8 +7,8 @@ Only infrastructure imports PDF, Gemini, SQLAlchemy and JWT libraries.
 Only domain/task_planner.py imports NetworkX. Settings are injected.
 Every repository operation must be scoped by user_id.
 
-Phase one implements JWT verification and basic document records; phase two adds bounded PDF upload/extraction, fused multimodal interpretation, structural validation and atomic candidate persistence. Deterministic evidence/date/task modules remain placeholders. See [phase one](phase-one-backend.md) and [phase-two decisions](phase-two-backend.md).
-Full SAD pipeline: inspect -> extract -> interpret -> validate -> plan -> persist. Phase two executes inspect/extract/interpret/structural-validation/persist and deliberately defers deterministic validation/planning.
+Phase one implements JWT verification and basic document records; phase two adds bounded PDF processing and fused multimodal interpretation. Phase three fills the existing normalization/evidence/date/validate modules and persists deterministic outcomes atomically. Only task planning remains deferred. See [phase one](phase-one-backend.md), [phase two](phase-two-backend.md) and [phase three](phase-three-backend.md).
+Full SAD pipeline: inspect -> extract -> interpret -> validate -> plan -> persist. Current source executes deterministic validation against original digital words before the OCR merge, then persists results; the phase-four planning step is not executed.
 PDF bytes remain in memory. Never log document content or credentials.
 
 ## Next implementation steps
@@ -16,14 +16,16 @@ PDF bytes remain in memory. Never log document content or credentials.
 2. Adopt the catalog-derived SQL baseline using [migration instructions](../migrations/README.md). All five tables already exist; no production recreation is required.
 3. Release the implemented synchronous document repository and JWKS JWT verification, then verify synthetic Supabase sessions against that revision.
 4. Implement future task/account routes; document CRUD/upload/candidate analysis already exist.
-5. Implement deterministic evidence verification, deadline resolution and task planning (phase three).
+5. Implement task planning and task-date propagation in the existing planner/stage modules (phase four); deterministic evidence and deadline engines are implemented.
 6. Verify implemented upload admission, stale recovery and atomic persistence after release; review production abuse controls and durability.
 7. Add synthetic L1-L4 fixtures and enforce 100% domain/application branch coverage.
 8. Configure Cloud Run in europe-west3, the attached easyamt-backend service account, Supabase and Vertex AI billing. No external keep-alive is required.
 
 The existing Supabase schema was inspected read-only. Baselines 001/002 are prepared, not newly applied to production; read-only 003 compatibility verification passed. The actual SELECT-only owner policies are preserved. Readiness checks PostgreSQL with SELECT 1, not full schema/auth compatibility.
 
-Phase-one POST /v1/documents still accepts restricted JSON metadata and returns 201 without scheduling analysis. Phase-two POST /v1/documents/upload accepts multipart and returns 202 with in-process work. All record operations derive ownership from the verified JWT and filter by owner because runtime SQL bypasses RLS; the explicitly documented global quota aggregate returns only a count. current_stage maps to API stage. Foreign IDs return 404. Candidate results are unverified, due dates stay null, and no tasks are created. Original PDF bytes/images/full page text remain in memory. No schema migration was required for phase two.
+Phase-one POST /v1/documents still accepts restricted JSON metadata and returns 201 without scheduling analysis. POST /v1/documents/upload accepts multipart and returns 202 with in-process work. All record operations derive ownership from the verified JWT and filter by owner because runtime SQL bypasses RLS; the global quota aggregate returns only a count. current_stage maps to API stage. Foreign IDs return 404. Phase-three evidence is labelled verified/page_only/unverified and deadlines none/resolved/needs_anchor/unresolvable. No tasks are created. Original PDF bytes/images/full page text remain in memory. No new migration is required for phase three.
+
+PATCH /v1/documents/{id}/anchors locks the completed owned document, updates receipt or a missing letter date and recalculates affected relative deadlines in one transaction without inference or evidence changes. The API keeps metadata GET and nested analysis compatible; PATCH returns flat document detail. Overdue is computed at read time in APP_TIMEZONE. Match scores convert explicitly between the database's 0..1 and API's 0..100 scales. Evidence matching proves the presence of text, not the semantic/legal correctness of an obligation.
 
 ## Vertex AI amendment (ADR-017)
 Gemini remains the model family; Vertex AI is the Google Cloud access service.
@@ -37,7 +39,7 @@ There is no Developer API or Google API-key fallback because the project explici
 
 ## Deployment view
 
-The React + TypeScript frontend is hosted on Vercel; its intended API flow sends the user's Supabase bearer JWT to FastAPI on Cloud Run over HTTPS. The deployed service remains private until a separate access decision. Private testing requires Google invocation authorization in addition to the Supabase token. Supabase Auth and PostgreSQL remain unchanged. PyMuPDF and structured Gemini processing now exist within the established backend boundaries; deterministic evidence/date/NetworkX logic remains deferred.
+The React + TypeScript frontend is hosted on Vercel; its intended API flow sends the user's Supabase bearer JWT to FastAPI on Cloud Run over HTTPS. The deployed service remains private until a separate access decision. Private testing requires Google invocation authorization in addition to the Supabase token. Supabase Auth and PostgreSQL remain unchanged. PyMuPDF, structured Gemini processing and deterministic evidence/date logic exist within the established boundaries; NetworkX task planning remains phase-four work.
 
 The source backend calls Gemini through Vertex AI using ADC and its attached service account; the phase-two source has not been released by this implementation. Supabase authentication identifies the user; the Cloud Run service identity authorizes the backend's Google API calls. These are separate identities.
 

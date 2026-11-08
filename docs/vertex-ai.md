@@ -3,7 +3,9 @@ Source of truth: SAD v1.3 Cloud Run hosting amendment, ADR-017; language prefere
 
 ## Current implementation
 Phase two implements the Google Gen AI SDK adapter in explicit Vertex mode with project/location/model, ADC, schema-constrained JSON and no sampling overrides. It is invoked by the authenticated PDF upload background pipeline, never startup/health. Digital text and rendered scan/mixed pages use one fused request, with bounded transient retries and one structural repair allowance. See [phase two](phase-two-backend.md) and [explicit testing procedures](TESTING.md#j-phase-two-upload-and-candidate-analysis).
-The SDK is pinned to google-genai==3.0.0; no retired Vertex generative modules are used. Updating .env alone does not deploy this source. Live PDF model-quality checks have not been executed without explicit billable authorization.
+The SDK is pinned to google-genai==3.0.0; no retired Vertex generative modules are used. Updating .env alone does not deploy this source. Authorized local live checks exercised all five synthetic PDFs on 2026-11-08; see the [complete validation record](phase-two-validation-2026-11-08.md) for the per-run results and remaining acceptance checks.
+
+The provider sends a structural generation schema and validates the full constraints with Pydantic after generation. A basic hello-world request can succeed while the PDF pipeline fails with `400 INVALID_ARGUMENT`: that combination occurred when the full validation schema was sent to Vertex. Removing only string constraints was insufficient; projecting out the combined length, pattern, range, array-count and format constraints resolved the rejection. Preserve local validation and the request limits when changing this projection. Prompt `phase2-v2` additionally requests review warnings for cancelled payments and hostile AI instructions found in a document.
 
 ## Google Cloud setup
 1. Select a Google Cloud project linked to the billing account holding your credits.

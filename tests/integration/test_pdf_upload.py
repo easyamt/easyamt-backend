@@ -59,10 +59,16 @@ def test_five_pdf_uploads_are_processed_with_mocked_interpretation(upload_api,to
     assert body['document']['page_count']==(2 if number==3 else 1)
     assert body['document']['output_language']=='de'
     assert body['obligations']
-    for obligation in body['obligations']:
-        assert obligation['verification']=='unverified' and obligation['deadline']['due_date'] is None
+    for obligation, candidate in zip(body['obligations'], expected(number)['obligations'], strict=True):
+        assert obligation['verification']==('page_only' if number in (2,3) else 'verified')
+        assert obligation['deadline']['due_date']==candidate['deadline']['date']
+        assert obligation['deadline']['status']==('resolved' if candidate['deadline']['date'] else 'unresolvable')
         for evidence in obligation['evidence']:
-            assert evidence['verification']=='unverified' and evidence['match_score'] is None and evidence['boxes'] is None
+            if number in (2,3):
+                assert evidence['verification']=='page_only' and evidence['match_score'] is None and evidence['boxes'] is None
+            else:
+                assert evidence['verification']=='verified' and evidence['match_score']==100 and evidence['boxes']
+                assert all(0 <= value <= 1 for box in evidence['boxes'] for value in box.values())
     assert 'private-name-never-store' not in result.text
     foreign=auth(token_factory())
     for endpoint in (path,path+'/status',path+'/analysis'):
@@ -165,3 +171,129 @@ def test_upload_never_uses_starlette_disk_spooling(upload_api,token_factory,monk
     def unexpected_tempfile(*a,**k):raise AssertionError('PDF spooled to disk')
     monkeypatch.setattr(starlette.formparsers,'SpooledTemporaryFile',unexpected_tempfile)
     assert upload(upload_api,token_factory()).status_code==202
+
+
+def relative_upload(client, token, *, anchor='receipt', unit='weeks', letter_date=None):
+    value=expected(1)
+    value['letter_date']=letter_date
+    value['obligations'][0]['deadline']={'kind':'relative','date':None,'amount':2,'unit':unit,
+        'anchor':anchor,'anchor_text':'Synthetic event' if anchor=='other' else None,'quote':'innerhalb von zwei Wochen'}
+    calls=[]
+    def interpret(*args,**kwargs):
+        calls.append(True)
+        return InterpretationOutput.model_validate(value).to_domain()
+    client.app.state.pipeline.provider=SimpleNamespace(interpret=interpret)
+    response=upload(client,token)
+    assert response.status_code==202
+    return '/v1/documents/'+response.json()['id'],calls
+
+
+def test_anchors_recompute_transactionally_without_inference_or_evidence_changes(upload_api,token_factory):
+    client=upload_api;token=token_factory();headers=auth(token)
+    path,calls=relative_upload(client,token)
+    original=client.get(path+'/analysis',headers=headers).json()
+    assert original['obligations'][0]['deadline']['status']=='needs_anchor'
+    evidence=original['obligations'][0]['evidence']
+    response=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-11-08'})
+    assert response.status_code==200,response.text
+    result=response.json()
+    assert result['id']==original['document']['id'] and result['receipt_date']=='2026-11-08'
+    assert result['obligations'][0]['deadline']['due_date']=='2026-11-22'
+    assert result['obligations'][0]['deadline']['status']=='resolved'
+    assert result['obligations'][0]['evidence']==evidence and result['tasks']==[]
+    assert not any(w.get('source')=='deadline_resolver' for w in result['warnings'])
+    repeat=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-11-09'})
+    assert repeat.json()['obligations'][0]['deadline']['due_date']=='2026-11-23'
+    cleared=client.patch(path+'/anchors',headers=headers,json={'receipt_date':None})
+    assert cleared.json()['obligations'][0]['deadline']['status']=='needs_anchor'
+    assert cleared.json()['obligations'][0]['deadline']['due_date'] is None
+    assert cleared.json()['obligations'][0]['evidence']==evidence and len(calls)==1
+    after=client.get(path+'/analysis',headers=headers).json()
+    assert after['obligations'][0]['deadline']==cleared.json()['obligations'][0]['deadline']
+
+
+def test_anchors_allow_only_missing_letter_date_and_reject_entire_invalid_change(upload_api,token_factory):
+    client=upload_api;token=token_factory();headers=auth(token)
+    path,calls=relative_upload(client,token,anchor='letter_date')
+    response=client.patch(path+'/anchors',headers=headers,json={'letter_date':'2026-10-20','receipt_date':'2026-11-08'})
+    assert response.status_code==200 and response.json()['obligations'][0]['deadline']['due_date']=='2026-11-03'
+    identical=client.patch(path+'/anchors',headers=headers,json={'letter_date':'2026-10-20'})
+    assert identical.status_code==200
+    for value in ('2026-10-21',None):
+        denied=client.patch(path+'/anchors',headers=headers,json={'letter_date':value,'receipt_date':'2030-01-01'})
+        assert denied.status_code==422 and denied.json()['code']=='validation_error'
+        assert client.get(path,headers=headers).json()['receipt_date']=='2026-11-08'
+    assert len(calls)==1
+
+
+@pytest.mark.parametrize('body',[{}, {'receipt_date':'invalid'}, {'receipt_date':'2026-02-30'},
+    {'receipt_date':1794096000}, {'receipt_date':'20261108'}, {'receipt_date':'2026-11-08T00:00:00Z'},
+    {'user_id':str(uuid4())}, {'due_date':'2026-11-08'}, {'letter_date':True}])
+def test_anchor_body_is_restricted_and_date_only(upload_api,token_factory,body):
+    response=upload_api.patch('/v1/documents/'+str(uuid4())+'/anchors',headers=auth(token_factory()),json=body)
+    assert response.status_code==422 and response.json()['code']=='validation_error'
+
+
+def test_anchor_authentication_ownership_and_readiness(upload_api,token_factory):
+    client=upload_api;token=token_factory();headers=auth(token)
+    path,calls=relative_upload(client,token)
+    body={'receipt_date':'2026-11-08'}
+    assert client.patch(path+'/anchors',json=body).status_code==401
+    foreign=client.patch(path+'/anchors',headers=auth(token_factory()),json=body)
+    absent=client.patch('/v1/documents/'+str(uuid4())+'/anchors',headers=headers,json=body)
+    assert foreign.status_code==absent.status_code==404
+    for state in ('queued','processing','failed'):
+        with client.app.state.database.sessions.begin() as session:
+            session.execute(update(DocumentRow).where(DocumentRow.id==__import__('uuid').UUID(path.rsplit('/',1)[1])).values(status=state))
+        response=client.patch(path+'/anchors',headers=headers,json=body)
+        assert response.status_code==409 and response.json()['code']=='document_not_ready'
+    assert len(calls)==1
+
+
+def test_anchor_failure_rolls_back_document_and_obligation(upload_api,token_factory):
+    from sqlalchemy import event
+    from sqlalchemy.exc import IntegrityError
+    client=upload_api;token=token_factory();headers=auth(token)
+    path,_=relative_upload(client,token)
+    before=client.get(path+'/analysis',headers=headers).json()
+    attempted=[]
+    def fail_update(*args):
+        attempted.append(True)
+        raise IntegrityError('private SQL',{},Exception('private content'))
+    event.listen(ObligationRow,'before_update',fail_update)
+    try:
+        response=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-11-08'})
+    finally:
+        event.remove(ObligationRow,'before_update',fail_update)
+    assert attempted and response.status_code==503
+    assert client.get(path+'/analysis',headers=headers).json()==before
+    assert 'private' not in response.text
+
+
+def test_anchor_openapi_contract(upload_api):
+    spec=upload_api.get('/openapi.json').json()
+    operation=spec['paths']['/v1/documents/{document_id}/anchors']['patch']
+    assert {'200','401','404','409','422','503'}<=set(operation['responses'])
+    body=spec['components']['schemas']['AnchorUpdate']
+    assert body['additionalProperties'] is False and set(body['properties'])=={'receipt_date','letter_date'}
+
+
+def test_receipt_changes_leave_absolute_deadlines_and_evidence_unchanged(upload_api,token_factory):
+    client=upload_api;token=token_factory();headers=auth(token)
+    response=upload(client,token)
+    path='/v1/documents/'+response.json()['id']
+    before=client.get(path+'/analysis',headers=headers).json()
+    after=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-01-01'})
+    assert after.status_code==200
+    assert after.json()['obligations']==before['obligations']
+
+
+@pytest.mark.parametrize('anchor,unit,code', [('other','days','deadline_anchor_unsupported'),
+    ('receipt','business_days','business_days_unsupported')])
+def test_unsupported_deadlines_stay_explicit_after_anchor_change(upload_api,token_factory,anchor,unit,code):
+    client=upload_api;token=token_factory();headers=auth(token)
+    path,calls=relative_upload(client,token,anchor=anchor,unit=unit)
+    result=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-11-08'}).json()
+    assert result['obligations'][0]['deadline']['status']=='unresolvable'
+    assert result['obligations'][0]['deadline']['due_date'] is None
+    assert any(w.get('code')==code for w in result['warnings']) and len(calls)==1

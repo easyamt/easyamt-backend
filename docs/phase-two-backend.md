@@ -1,5 +1,7 @@
 # Phase two: PDF ingestion and candidate interpretation
 
+This is the historical phase-two delivery record. [Phase three](phase-three-backend.md) now adds deterministic digital evidence matching, deadline resolution and anchor updates to new processing. The unverified/null-due-date statements below describe phase-two behavior and existing records that have not been reprocessed.
+
 This implementation extends SAD v1.3 ADR-004/006/008/009/016/017 and preserves phase one's JSON metadata CRUD. It is source code in this checkout, not a production deployment. No frontend, Google IAM, organization policy, service account, cloud secret or production schema was changed.
 
 ## Compatibility and endpoints
@@ -88,7 +90,9 @@ In-process work is not durable. Restarts, deployments, client disconnects or nat
 
 ## Tests, diagnostics and correction record
 
-Baseline before edits: **85 passed, nine PostgreSQL skips** without a disposable URL; **94 passed** with PostgreSQL; dependency consistency passed. Docker Desktop was initially stopped and was started for the disposable checks.
+See the [complete 2026-11-08 validation record](phase-two-validation-2026-11-08.md) for merge-conflict repairs, the real Vertex request correction, reproducible commands and the distinction between historical and current test results.
+
+Historical baseline for the initial phase-two implementation: **85 passed, nine PostgreSQL skips** without a disposable URL; **94 passed** with PostgreSQL; dependency consistency passed. Docker Desktop was initially stopped and was started for those disposable checks. The separate 2026-11-08 follow-up below did not rerun PostgreSQL or container verification.
 
 New tests use all five actual PDF files for extraction/classification/rendering; synthetic human-authored interpretations exercise multimodal transport, Pydantic schemas and PostgreSQL/API persistence. These fixtures are **expected examples**, not captured model results. Assertions cover meaningful fixture content (dates, required documents, annex page, conditional IBAN requirement, withdrawn payment and hostile instruction handling), but a mocked response does not demonstrate that real Gemini obeys them.
 

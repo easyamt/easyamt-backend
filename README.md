@@ -18,7 +18,7 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - A single fused Vertex Gemini OCR/interpretation request with structured Pydantic output, bounded retries and one repair allowance.
 - Atomic persistence of candidate obligations/evidence, owner-scoped analysis/status, quotas and stale-job recovery.
 
-Phases one and two are implemented in this checkout; releasing them still requires the normal reviewed deployment. The JSON metadata endpoint remains unchanged. Use the separate multipart upload for processing; its candidate results are not legally or deterministically verified. See [phase two](docs/phase-two-backend.md).
+Phases one, two and three are implemented in this checkout; releasing them still requires the normal reviewed deployment. The JSON metadata endpoint remains unchanged. The separate multipart upload now performs digital evidence matching and deterministic deadline resolution. Textual verification does not verify an obligation's meaning or legal accuracy. See [phase three](docs/phase-three-backend.md).
 
 ## Project structure
 
@@ -127,7 +127,7 @@ The default suite uses synthetic signing keys, mocked JWKS/Vertex transport and 
 
 You can sign up/confirm/sign in through Supabase Auth's REST API from PowerShell, then use the resulting user JWT to test document CRUD, SQL persistence and two-user isolation without a frontend. Private Cloud Run testing uses an authenticated local proxy; no public access change is required.
 
-Five verified fixtures live in [`tests/test_documents/`](tests/test_documents/): digital selectable text, scan-only OCR, a mixed digital/scanned annex, tables with dates/dependencies, and ambiguity/contradictions/prompt injection. Automated tests exercise extraction/rendering, upload and atomic candidate persistence with mocked interpretations. Authorized real Gemini tests also passed each of the five synthetic cases across the correction runs on 2026-11-08; see [the live verification record](docs/TESTING.md#j8-authorized-live-pdf-correction-and-verification--2026-11-08). These checks remain explicitly billable. Evidence verification, date resolution and task/DAG planning remain phase-three work.
+Five verified fixtures live in [`tests/test_documents/`](tests/test_documents/): digital selectable text, scan-only OCR, a mixed digital/scanned annex, tables with dates/dependencies, and ambiguity/contradictions/prompt injection. Automated tests exercise extraction/rendering, upload, deterministic verification/date resolution and atomic persistence with mocked interpretations. The separately authorized [real Vertex follow-up](docs/TESTING.md#k6-authorized-vertex-follow-up-with-phase-three-validation) passed all five cases with the phase-three engines in 78.12 seconds. Two table-document quotes remained flagged unverified; a passing test does not imply every quote was accepted. Task/DAG planning belongs to phase four.
 
 See **[the complete terminal testing guide](docs/TESTING.md)** for reproducible Windows PowerShell 5.1 commands, Linux/macOS notes, safe token handling, automated/container tests and bounded cleanup.
 
@@ -135,9 +135,19 @@ See **[the complete terminal testing guide](docs/TESTING.md)** for reproducible 
 
 Keep the existing JWT/Supabase configuration. `POST /v1/documents/upload` accepts multipart `file`, optional `output_language` (`en/de/es`) and optional `receipt_date`. It validates the actual PDF, computes its hash, returns 202 and processes in a background task. Poll `/v1/documents/{id}/status`, then fetch `/v1/documents/{id}/analysis` when completed. **Completed means candidate interpretation persisted**, not evidence/legal verification.
 
-Digital pages are extracted locally. Scanned/mixed pages are rendered and sent with page-labelled digital text in one structured Vertex call for joint OCR/interpretation. Results persist to existing documents/obligations/evidence; quotes stay unverified, boxes/scores/due dates stay null, and no tasks/dependencies are created. No original PDF or full-page transcription is stored. Upload size, pages, native render/text budgets, job concurrency, daily counts and request deadlines are bounded.
+Digital pages are extracted locally. Scanned/mixed pages are rendered and sent with page-labelled digital text in one structured Vertex call for joint OCR/interpretation. Phase three matches citations against original digital words before OCR merging and computes dates in code. Results persist to existing documents/obligations/evidence with appropriate verification labels, digital boxes, scores and resolvable due dates. No tasks/dependencies, original PDF or full-page transcription are stored. Upload size, pages, native render/text budgets, job concurrency, daily counts and request deadlines are bounded.
 
 See [implementation, decisions and known limitations](docs/phase-two-backend.md) and [PowerShell 5.1 multipart/live-test examples](docs/TESTING.md#j-phase-two-upload-and-candidate-analysis). ADC and the verified `eu`/`gemini-3.8-flash` configuration are unchanged; no new Google credentials or infrastructure are required.
+
+El [registro completo de validación y correcciones del 2026-11-08](docs/phase-two-validation-2026-11-08.md) documenta los conflictos resueltos, el diagnóstico del error 400 de Vertex, los cambios de esquema y prompt, los resultados por ejecución, los comandos reproducibles y las verificaciones pendientes.
+
+## Phase-three evidence and deadlines
+
+`PATCH /v1/documents/{id}/anchors` accepts `receipt_date` and a missing `letter_date`, recalculates affected relative deadlines atomically and returns document detail without calling Gemini. JWT ownership is mandatory; absent/foreign IDs return 404, non-completed records 409, invalid bodies or overwriting an existing letter date 422. Explicit `receipt_date: null` clears that anchor.
+
+Evidence states are `verified`, `page_only`, `unverified`; deadline states are `none`, `resolved`, `needs_anchor`, `unresolvable`. `GET /v1/documents/{id}/analysis` adds read-time `deadline.overdue` in `APP_TIMEZONE`. Digital matching uses `EVIDENCE_FUZZY_THRESHOLD=90` plus safeguards for changed numbers and negations; calendar months clamp to the last valid day. Business days and `other` anchors stay unsupported with warnings. The overall interpretation remains a candidate.
+
+See [algorithms, API contract, persistence and validation report](docs/phase-three-backend.md) and [PowerShell 5.1 testing](docs/TESTING.md#k-phase-three-evidence-and-deadlines). The final local suite passed **286 tests with disposable PostgreSQL**, with **100% domain/application line and branch coverage**. The five live tests remain excluded from ordinary checks.
 
 ## Phase-one authentication and document records
 
@@ -189,7 +199,7 @@ Supabase Auth provides application user identities.
 Cloud Run IAM independently controls who may invoke the backend service.
 ```
 
-Deployment, database readiness and an earlier synthetic Gemini connectivity call have been verified. Source now includes JWT/document CRUD and phase-two PDF candidate processing with upload quotas; those changes still need the normal release process. Local real-model checks passed each of the five synthetic PDFs across the 2026-11-08 correction runs; deterministic evidence/date/task logic remains pending. The deployed backend remains private; a browser application on Vercel cannot call it directly using only a Supabase JWT.
+Deployment, database readiness and an earlier synthetic Gemini connectivity call have been verified. Source includes JWT/document CRUD, bounded PDF processing and phase-three deterministic evidence/deadline engines; these source changes still need the normal release process. Local real-model checks passed each synthetic PDF across the earlier correction runs. Task planning remains phase-four work. The deployed backend remains private; a browser application on Vercel cannot call it directly using only a Supabase JWT.
 
 Use this sequence:
 
@@ -438,7 +448,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Local database environment setup failed.' }
 
 The script is saved before execution so Python can read interactive prompts from the terminal; piping a script into `python -` would consume its standard input. The temporary source file contains no password; only the ignored `.env` receives the resulting URL.
 
-The remaining settings retain the architecture's existing defaults: 5 MiB/eight-page input, digital-text threshold of 50 characters per page, 150 DPI rendering, evidence matching threshold 90, daily limits of five per user/200 globally, two concurrent jobs and a 300-second stale-job threshold. They configure planned processing behavior; their presence alone does not implement OCR, watchdogs or quota enforcement. `DEFAULT_OUTPUT_LANGUAGE` accepts `en`, `de` or `es`. `CORS_ORIGINS` is a comma-separated list of exact origins, including scheme and port, with no path or trailing slash.
+The remaining settings retain the architecture's existing defaults: 5 MiB/eight-page input, digital-text threshold of 50 characters per page, 150 DPI rendering, evidence matching threshold 90, daily limits of five per user/200 globally, two concurrent jobs and a 300-second stale-job threshold. They configure the implemented source pipeline; verify them on the actual deployed revision. `DEFAULT_OUTPUT_LANGUAGE` accepts `en`, `de` or `es`. `CORS_ORIGINS` is a comma-separated list of exact origins, including scheme and port, with no path or trailing slash.
 
 For local Vertex development, Google CLI login and Application Default Credentials are separate:
 
@@ -1110,7 +1120,7 @@ Cloud Run and Artifact Registry use `europe-west3`. Gemini 3.8 Flash inference u
 
 The backend deployment target is Cloud Run in `europe-west3`; the frontend remains on Vercel. Attach `easyamt-backend@PROJECT_ID.iam.gserviceaccount.com` with `roles/aiplatform.user`. ADC uses that identity automatically; no Google JSON key, external federation or `GOOGLE_APPLICATION_CREDENTIALS` variable is required in production.
 
-See [Cloud Run deployment](docs/cloud-run.md) and the [deployment template](deploy/cloud-run.yaml). The MVP background pipeline requires CPU always allocated and one minimum/maximum instance, with idle costs. Public ingress requires a separate decision; the PDF/LLM pipeline and JWT verification remain pending.
+See [Cloud Run deployment](docs/cloud-run.md) and the [deployment template](deploy/cloud-run.yaml). The source background pipeline requires CPU always allocated and one minimum/maximum instance, with idle costs. Public ingress requires a separate decision; verify the implemented JWT/PDF/evidence/deadline behavior on the released revision.
 
 Automatic releases use [cloudbuild.yaml](cloudbuild.yaml): a push to `main` triggers Cloud Build, container tests, image publication and private Cloud Run deployment. The build account `easyamt-cloud-build` is separate from the runtime account `easyamt-backend`. See the deployment guide for the regional GitHub connection/trigger and required IAM permissions. Runtime secrets/model/CORS are configured separately and preserved across releases.
 

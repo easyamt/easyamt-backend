@@ -32,3 +32,7 @@ class UploadRejected(ProcessingError):
 
 class DocumentNotReady(Exception):
     pass
+
+
+class InvalidAnchors(Exception):
+    pass

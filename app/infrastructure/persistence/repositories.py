@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.domain.entities import Document, DocumentState, OutputLanguage
 from app.infrastructure.persistence.models import DocumentRow, ObligationRow, EvidenceRow
 from app.domain.entities import Analysis
-from app.domain.errors import DocumentNotFound, DocumentNotReady, UploadRejected
+from app.domain.errors import DocumentNotFound, DocumentNotReady, InvalidAnchors, UploadRejected
+from app.domain.deadline_resolver import resolve_deadline
 
 
 def _document(row: DocumentRow) -> Document:
@@ -112,16 +113,17 @@ class SqlDocumentRepository:
                 deadline_date=date.fromisoformat(deadline['date']) if deadline['date'] else None,
                 deadline_amount=deadline['amount'], deadline_unit=deadline['unit'], deadline_anchor=deadline['anchor'],
                 deadline_anchor_text=deadline['anchor_text'], deadline_quote=deadline['quote'],
-                deadline_status='none' if deadline['kind'] == 'none' else 'unresolvable',
-                due_date=None, verification='unverified', confidence=None, sort_order=position,
+                deadline_status=deadline['status'], deadline_anchor_date=deadline['anchor_date'],
+                due_date=deadline['due_date'], verification=obligation['verification'], confidence=None, sort_order=position,
             )
             self.session.add(candidate)
             self.session.flush()  # Parent exists before composite child FKs.
             for evidence in obligation['evidence']:
                 self.session.add(EvidenceRow(
                     document_id=document_id, obligation_id=candidate.id, user_id=user_id,
-                    quote=evidence['quote'], page_number=evidence['page'], verification_status='unverified',
-                    match_score=None, bounding_boxes=None,
+                    quote=evidence['quote'], page_number=evidence['page'], verification_status=evidence['verification'],
+                    match_score=round(evidence['match_score'] / 100, 4) if evidence['match_score'] is not None else None,
+                    bounding_boxes=evidence['boxes'],
                 ))
         metadata = {
             'code': 'interpretation_metadata', 'sender_name': result.sender_name, 'reference_number': result.reference_number,
@@ -132,9 +134,8 @@ class SqlDocumentRepository:
         row.document_type, row.detected_language = result.document_type, result.detected_language
         row.letter_date, row.summary = result.letter_date, result.summary
         row.warnings = [
-            {'code': 'unverified_analysis', 'message': 'Model interpretation only; evidence, deadlines and legal accuracy are not verified.'},
-            {'code': 'deadline_resolution_pending', 'message': 'No due dates have been computed.'},
-            metadata, *result.uncertainties,
+            {'code': 'unverified_analysis', 'message': 'Candidate interpretation; matching a quote does not verify its meaning or legal accuracy.'},
+            metadata, *result.uncertainties, *result.validation_warnings,
         ]
         row.status, row.current_stage, row.error_code = 'completed', None, None
         row.analyzed_at = row.updated_at = datetime.now(timezone.utc)
@@ -183,6 +184,39 @@ class SqlDocumentRepository:
                     'status': row.deadline_status, 'due_date': row.due_date},
                 'verification': row.verification,
                 'evidence': [{'id': e.id, 'page': e.page_number, 'quote': e.quote, 'verification': e.verification_status,
-                              'match_score': e.match_score, 'boxes': e.bounding_boxes} for e in evidence],
+                              'match_score': float(e.match_score) * 100 if e.match_score is not None else None,
+                              'boxes': e.bounding_boxes} for e in evidence],
             })
         return Analysis(document, tuple(items))
+
+    def set_anchors(self, user_id, document_id, changes):
+        row = self.session.scalar(select(DocumentRow).where(
+            DocumentRow.id == document_id, DocumentRow.user_id == user_id,
+        ).with_for_update())
+        if row is None:
+            raise DocumentNotFound
+        if row.status != 'completed':
+            raise DocumentNotReady
+        if 'letter_date' in changes and row.letter_date is not None and changes['letter_date'] != row.letter_date:
+            raise InvalidAnchors
+        for field, value in changes.items():
+            setattr(row, field, value)
+        changed_anchors = {'receipt' if field == 'receipt_date' else field for field in changes}
+        obligations = self.session.scalars(select(ObligationRow).where(
+            ObligationRow.user_id == user_id, ObligationRow.document_id == document_id,
+            ObligationRow.deadline_type == 'relative', ObligationRow.deadline_anchor.in_(changed_anchors),
+        ).with_for_update()).all()
+        affected = {item.local_key for item in obligations}
+        warnings = [warning for warning in row.warnings if not (
+            isinstance(warning, dict) and warning.get('source') == 'deadline_resolver' and warning.get('ref') in affected
+        )]
+        for item in obligations:
+            result = resolve_deadline({'kind': item.deadline_type, 'amount': item.deadline_amount,
+                'unit': item.deadline_unit, 'anchor': item.deadline_anchor},
+                receipt_date=row.receipt_date, letter_date=row.letter_date)
+            item.deadline_status, item.due_date, item.deadline_anchor_date = result.status, result.due_date, result.anchor_date
+            item.updated_at = datetime.now(timezone.utc)
+            warnings.extend({'code': code, 'ref': item.local_key, 'source': 'deadline_resolver'} for code in result.warnings)
+        row.warnings = warnings
+        row.updated_at = datetime.now(timezone.utc)
+        self.session.flush()

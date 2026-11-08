@@ -175,9 +175,20 @@ def test_phase_two_upload_persists_candidates_without_tasks(postgres_client,toke
     body=client.get(path+'/analysis',headers=auth(token)).json()
     assert body['document']['id']==document_id and body['interpretation_verified'] is False
     assert len(body['obligations'])==len(expected(number)['obligations'])
-    rows=connection.execute(text('SELECT user_id,verification,due_date,confidence FROM obligations WHERE document_id=:d'),{'d':document_id}).mappings().all()
-    assert rows and all(r['user_id']==alice and r['verification']=='unverified' and r['due_date'] is None and r['confidence'] is None for r in rows)
-    assert connection.execute(text("SELECT count(*) FROM evidence WHERE document_id=:d AND verification_status='unverified' AND bounding_boxes IS NULL AND match_score IS NULL"),{'d':document_id}).scalar_one()>=1
+    rows=connection.execute(text('SELECT user_id,verification,due_date,confidence FROM obligations WHERE document_id=:d ORDER BY sort_order'),{'d':document_id}).mappings().all()
+    from datetime import date
+    state='page_only' if number in (2,3) else 'verified'
+    assert len(rows)==len(expected(number)['obligations'])
+    for row,candidate in zip(rows,expected(number)['obligations'],strict=True):
+        day=candidate['deadline']['date']
+        assert row['user_id']==alice and row['verification']==state and row['confidence'] is None
+        assert row['due_date']==(date.fromisoformat(day) if day else None)
+    evidence=connection.execute(text('SELECT verification_status,bounding_boxes,match_score FROM evidence WHERE document_id=:d'),{'d':document_id}).mappings().all()
+    assert evidence
+    if state=='page_only':
+        assert all(r['verification_status']==state and r['bounding_boxes'] is None and r['match_score'] is None for r in evidence)
+    else:
+        assert all(r['verification_status']==state and r['bounding_boxes'] and float(r['match_score'])==1 for r in evidence)
     assert connection.execute(text('SELECT count(*) FROM tasks WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
     assert connection.execute(text('SELECT count(*) FROM task_dependencies WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
     for endpoint in (path,path+'/status',path+'/analysis'):
@@ -233,3 +244,95 @@ def test_phase_two_failed_or_deleted_documents_cannot_be_resurrected(postgres_cl
         assert repo.delete(alice,document.id)
         assert repo.claim(alice,document.id) is False
         assert repo.complete(alice,document.id,PreparedDocument(()),None) is False
+
+
+def test_phase_three_anchor_updates_are_scoped_and_preserve_evidence(postgres_client,token_factory):
+    import sys
+    from types import SimpleNamespace
+    from app.schemas.llm_output import InterpretationOutput
+    from datetime import date
+    sys.path.insert(0,str(ROOT/'tests/fixtures'))
+    from phase2_expected import expected,FILES
+    client,(alice,bob),connection=postgres_client
+    value=expected(1)
+    value['obligations'][0]['deadline']={'kind':'relative','date':None,'amount':1,'unit':'months',
+        'anchor':'receipt','anchor_text':None,'quote':'innerhalb eines Monats nach Erhalt'}
+    pipeline=client.app.state.pipeline;pipeline.store=client.app.state.database
+    calls=[]
+    def interpret(*a,**k):
+        calls.append(True)
+        return InterpretationOutput.model_validate(value).to_domain()
+    pipeline.provider=SimpleNamespace(interpret=interpret)
+    headers=auth(token_factory(alice))
+    response=client.post('/v1/documents/upload',headers=headers,
+        files={'file':('synthetic.pdf',(ROOT/'tests/test_documents'/FILES[0]).read_bytes(),'application/pdf')})
+    assert response.status_code==202
+    doc=response.json()['id'];path='/v1/documents/'+doc
+    before=client.get(path+'/analysis',headers=headers).json()
+    assert before['obligations'][0]['deadline']['status']=='needs_anchor'
+    assert client.patch(path+'/anchors',headers=auth(token_factory(bob)),json={'receipt_date':'2026-01-31'}).status_code==404
+    updated=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-01-31'})
+    assert updated.status_code==200,updated.text
+    assert updated.json()['obligations'][0]['deadline']['due_date']=='2026-02-28'
+    assert updated.json()['obligations'][0]['evidence']==before['obligations'][0]['evidence']
+    saved=connection.execute(text('SELECT due_date,deadline_anchor_date FROM obligations WHERE document_id=:d AND user_id=:u'),
+        {'d':doc,'u':alice}).mappings().one()
+    assert saved=={'due_date':date(2026,2,28),'deadline_anchor_date':date(2026,1,31)}
+    assert len(calls)==1
+
+
+def test_phase_three_anchor_sql_failure_rolls_back_prior_document_update(postgres_client,token_factory):
+    import sys
+    from types import SimpleNamespace
+    from sqlalchemy import event
+    from app.infrastructure.persistence.models import ObligationRow
+    from app.schemas.llm_output import InterpretationOutput
+    sys.path.insert(0,str(ROOT/'tests/fixtures'))
+    from phase2_expected import expected,FILES
+    client,(alice,_),connection=postgres_client
+    value=expected(1)
+    value['obligations'][0]['deadline']={'kind':'relative','date':None,'amount':7,'unit':'days',
+        'anchor':'receipt','anchor_text':None,'quote':'innerhalb von sieben Tagen'}
+    pipeline=client.app.state.pipeline;pipeline.store=client.app.state.database
+    pipeline.provider=SimpleNamespace(interpret=lambda *a,**k:InterpretationOutput.model_validate(value).to_domain())
+    headers=auth(token_factory(alice))
+    response=client.post('/v1/documents/upload',headers=headers,
+        files={'file':('synthetic.pdf',(ROOT/'tests/test_documents'/FILES[0]).read_bytes(),'application/pdf')})
+    assert response.status_code==202
+    path='/v1/documents/'+response.json()['id']
+    before=client.get(path+'/analysis',headers=headers).json()
+    attempted=[]
+    def fail_update(*args):
+        attempted.append(True)
+        raise IntegrityError('private SQL',{},Exception('private content'))
+    event.listen(ObligationRow,'before_update',fail_update)
+    try:
+        response=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-11-08'})
+    finally:
+        event.remove(ObligationRow,'before_update',fail_update)
+    assert attempted and response.status_code==503
+    assert client.get(path+'/analysis',headers=headers).json()==before
+
+
+def test_phase_three_fuzzy_score_is_normalized_in_postgres(postgres_client,token_factory):
+    import sys
+    from types import SimpleNamespace
+    from app.schemas.llm_output import InterpretationOutput
+    sys.path.insert(0,str(ROOT/'tests/fixtures'))
+    from phase2_expected import expected,FILES
+    client,(alice,_),connection=postgres_client
+    value=expected(1)
+    value['obligations'][0]['evidence'][0]['quote']=value['obligations'][0]['evidence'][0]['quote'].replace('spätestens','spätestenz')
+    pipeline=client.app.state.pipeline;pipeline.store=client.app.state.database
+    pipeline.provider=SimpleNamespace(interpret=lambda *a,**k:InterpretationOutput.model_validate(value).to_domain())
+    headers=auth(token_factory(alice))
+    response=client.post('/v1/documents/upload',headers=headers,
+        files={'file':('synthetic.pdf',(ROOT/'tests/test_documents'/FILES[0]).read_bytes(),'application/pdf')})
+    assert response.status_code==202
+    doc=response.json()['id']
+    result=client.get('/v1/documents/'+doc+'/analysis',headers=headers)
+    assert result.status_code==200
+    evidence=result.json()['obligations'][0]['evidence'][0]
+    assert evidence['verification']=='verified' and 90 <= evidence['match_score'] < 100 and evidence['boxes']
+    stored=connection.execute(text('SELECT match_score FROM evidence WHERE document_id=:d AND user_id=:u'),{'d':doc,'u':alice}).scalar_one()
+    assert 0.9 <= float(stored) < 1 and evidence['match_score']==pytest.approx(float(stored)*100)

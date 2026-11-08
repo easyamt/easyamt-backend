@@ -38,7 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_bytes=settings.max_upload_bytes, stale_seconds=settings.pipeline_stale_after_seconds,
         concurrent_jobs=settings.max_concurrent_jobs, per_user_daily=settings.daily_analyses_per_user,
         global_daily=settings.daily_analyses_global,
-    ))
+    ), evidence_threshold=settings.evidence_fuzzy_threshold)
     api.state.parse_upload = parse_upload
     api.state.token_verifier = SupabaseTokenVerifier(
         settings.supabase_url, audience=settings.supabase_jwt_audience,

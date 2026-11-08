@@ -1,5 +1,6 @@
 from typing import Literal
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -33,11 +34,20 @@ class Settings(BaseSettings):
     pdf_max_render_pixels: int = Field(default=4000000, ge=10000, le=8000000)
     pdf_max_total_render_pixels: int = Field(default=24000000, ge=10000, le=32000000)
     pdf_max_text_chars: int = Field(default=120000, ge=1000, le=200000)
-    evidence_fuzzy_threshold: int = 90
+    evidence_fuzzy_threshold: int = Field(default=90, ge=0, le=100)
     daily_analyses_per_user: int = Field(default=5, ge=1)
     daily_analyses_global: int = Field(default=200, ge=1)
     max_concurrent_jobs: int = Field(default=2, ge=1, le=2)
     pipeline_stale_after_seconds: int = Field(default=300, ge=1, le=300)
+
+    @field_validator('app_timezone')
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (KeyError, ValueError):
+            raise ValueError('APP_TIMEZONE must be an IANA timezone') from None
+        return value
 
     @field_validator("supabase_url")
     @classmethod

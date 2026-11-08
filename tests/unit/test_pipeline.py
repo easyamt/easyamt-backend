@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from app.application.pipeline import Pipeline
-from app.domain.entities import OutputLanguage, PageInfo, PreparedDocument, ProcessingLimits
+from app.domain.entities import Interpretation, OutputLanguage, PageInfo, PreparedDocument, ProcessingLimits
 from app.domain.errors import DocumentNotFound, PersistenceUnavailable, ProcessingError, UploadRejected
 
 
@@ -15,7 +15,7 @@ from app.domain.errors import DocumentNotFound, PersistenceUnavailable, Processi
 def setup_pipeline():
     repo=MagicMock()
     repo.claim.return_value=repo.set_stage.return_value=True
-    document=SimpleNamespace(id=uuid4(),output_language=OutputLanguage.ENGLISH)
+    document=SimpleNamespace(id=uuid4(),output_language=OutputLanguage.ENGLISH,receipt_date=None)
     repo.get.return_value=repo.create_upload.return_value=document
     @contextmanager
     def documents():yield repo
@@ -23,7 +23,7 @@ def setup_pipeline():
     reader.inspect.return_value=(PageInfo(1,100,100,100,0,False,'digital'),)
     reader.extract.return_value=PreparedDocument(())
     provider=MagicMock()
-    provider.interpret.return_value=SimpleNamespace(page_texts=())
+    provider.interpret.return_value=Interpretation('other','de',None,None,None,'Synthetic summary',(),(),())
     pipeline=Pipeline(SimpleNamespace(documents=documents),reader,provider,ProcessingLimits(max_bytes=10,concurrent_jobs=1),clock=lambda:0)
     return pipeline,repo,reader,provider,document
 

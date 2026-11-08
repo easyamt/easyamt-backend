@@ -2,7 +2,7 @@
 
 The React/TypeScript SPA remains on Vercel. FastAPI runs on Google Cloud Run in `europe-west3`, with Supabase PostgreSQL/Auth and the existing PyMuPDF/Pydantic/NetworkX boundaries unchanged. Gemini is called through Vertex AI. The runtime identity is the attached `easyamt-backend` service account, discovered through ADC; no Google JSON key or external federation is required.
 
-The deployment template and `cloudbuild.yaml` configure container deployment. Source now implements user JWT/document CRUD and phase-two PDF candidate processing; it still needs the normal reviewed release. Deterministic evidence/date/task processing remains pending. A successful deployment does not prove PDF model quality or application readiness. See [phase one](phase-one-backend.md) and [phase two](phase-two-backend.md).
+The deployment template and `cloudbuild.yaml` configure container deployment. Source implements user JWT/document CRUD, PDF processing and phase-three deterministic evidence/deadline engines; it still needs the normal reviewed release. Task planning remains phase-four work. A successful deployment does not prove model quality or readiness. See [phase one](phase-one-backend.md), [phase two](phase-two-backend.md) and [phase three](phase-three-backend.md).
 
 ## 1. Project and runtime identity
 

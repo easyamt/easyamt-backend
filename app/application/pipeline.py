@@ -10,16 +10,18 @@ from app.domain.entities import OutputLanguage, ProcessingLimits
 from app.domain.errors import DocumentNotFound, PersistenceUnavailable, ProcessingError, UploadRejected
 from app.domain.ports import DocumentStore, LLMProvider, PdfReader
 from app.application.stages.interpret import unified_pages
+from app.application.stages.validate import validate_interpretation
 
 logger = logging.getLogger(__name__)
 
 
 class Pipeline:
     def __init__(self, store: DocumentStore, reader: PdfReader, provider: LLMProvider,
-                 limits: ProcessingLimits, *, clock=time.monotonic):
+                 limits: ProcessingLimits, *, clock=time.monotonic, evidence_threshold=90):
         self.store, self.reader, self.provider, self.limits = store, reader, provider, limits
         self.slots = BoundedSemaphore(limits.concurrent_jobs)
         self.clock = clock
+        self.evidence_threshold = evidence_threshold
 
     def submit(self, user_id: UUID, data: bytes, language: OutputLanguage, receipt_date: date | None):
         if not self.slots.acquire(blocking=False):
@@ -48,8 +50,8 @@ class Pipeline:
             self._stage(user_id, document_id, 'interpreting', deadline)
             result = self.provider.interpret(prepared, document.output_language, deadline=deadline)
             self._stage(user_id, document_id, 'validating', deadline)
+            result = validate_interpretation(prepared, result, receipt_date=document.receipt_date, threshold=self.evidence_threshold)
             prepared = unified_pages(prepared, result)
-            # Structural validation occurs at the provider boundary. Phase 3 is deferred.
             self._stage(user_id, document_id, 'persisting', deadline)
             try:
                 with self.store.documents() as repository:
