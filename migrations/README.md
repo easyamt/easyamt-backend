@@ -35,8 +35,20 @@ The bootstrap in `tests/fixtures/postgres_bootstrap.sql` is only a minimal subst
 
 ## Future changes
 
-The first appended change is now `004_chat_usage.sql`, adding only the chat owner/day counter, auth.users cascade and owner-only SELECT RLS. Apply it after `001`, `002` and `003`; it does not replace the read-only baseline verifier. The chat endpoint requires this table, but existing document endpoints do not. No messages or browser text are stored. See [chat migration and validation notes](../docs/document-chat.md). It was tested on disposable PostgreSQL and has not been applied to production by this task.
+The first appended change is now `004_chat_usage.sql`, adding only the chat owner/day counter, auth.users cascade and owner-only SELECT RLS. Apply it after `001`, `002` and `003`; it does not replace the read-only baseline verifier. The chat endpoint requires this table, but existing document endpoints do not. No messages or browser text are stored. See [chat migration and validation notes](../docs/document-chat.md). It was tested on disposable PostgreSQL and was applied to the Cloud Run production database on 2026-11-08 after explicit user authorization; see the production application record below.
 
 Append `004_...sql` and later files for actual changes. Do not edit this baseline to rewrite deployed history, widen RLS policies implicitly, or rename the existing storage fields to API field names. The repository maps `current_stage` to API `stage` explicitly. Keep rollback/recovery and data-preservation instructions with each new migration.
 
 Run the real PostgreSQL suite described in the root README. It creates a fresh baseline, repeats it with committed synthetic data, checks constraints/RLS, exercises cascades and proves API isolation under a role that bypasses RLS.
+
+## Production application of 004 (2026-11-08)
+
+Applied `004_chat_usage.sql` on 2026-11-08 at 13:52:55 UTC (08:52:55 America/Bogota), following explicit user authorization in the Codex session. Target: the database configured on ready Cloud Run revision `easyamt-backend-00018-bvh`, service `easyamt-backend`, project `gen-lang-client-0222987100`, region `europe-west3`.
+
+The preflight confirmed `public.documents` existed and `public.chat_usage` was absent. Only migration 004 was executed, inside its transaction. The SQL file SHA-256 was `cb0b2da72bbf1babac08143e72c076c3778f248c80ad679736bf8cf34eb16aac`.
+
+Verified before commit and again after commit: exactly the three expected non-null columns; the composite user/day primary key; nonnegative count constraint; the `auth.users` foreign key with delete cascade; enabled RLS; the authenticated owner-only SELECT policy; and required authenticated/service-role grants. The schema check used the ready revision's configured connection, with the credential kept in memory. No document or conversation content was read or modified.
+
+After application, `/health` and `/ready` both returned HTTP 200. No redeployment or paid model request was performed. A new authenticated chat question remains the end-to-end confirmation; the missing-table cause of `database_unavailable` is corrected.
+
+The detailed execution record (timestamp, target, revision, migration hash and schema checks) is stored locally at `tmp/chat-validation/production-004-application.json`, without credentials.
