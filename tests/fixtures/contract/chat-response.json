@@ -1,0 +1,8 @@
+{
+  "scope": "document",
+  "answer": "La carta pide entregar los documentos que faltan.",
+  "citations": [{"page": 1, "quote": "Bitte reichen Sie die fehlenden Unterlagen ein."}],
+  "grounded": true,
+  "needs_clarification": false,
+  "suggested_followups": ["¿Qué plazo aparece en la carta?"]
+}

@@ -15,11 +15,18 @@ from app.domain.errors import ProcessingError
 from app.infrastructure.llm.prompts import PROMPT_VERSION, SYSTEM_INSTRUCTION, SCHEMA_REPAIR_INSTRUCTION
 from app.infrastructure.llm.response_schema import vertex_response_schema
 from app.schemas.llm_output import InterpretationOutput
+from app.domain.chat.entities import ChatModelRequest, ChatProviderResult
+from app.infrastructure.llm.chat_provider import generate_chat
 
 logger = logging.getLogger(__name__)
 
 
 class GeminiProvider:
+    def chat(self, request: ChatModelRequest) -> ChatProviderResult:
+        return generate_chat(request, project=self.project, location=self.location, model=self.model,
+            timeout=self.timeout, retries=self.retries, max_output_tokens=self.max_output_tokens,
+            client_factory=self.client_factory, sleep=self.sleep, clock=self.clock)
+
     def __init__(self, *, project, location, model, timeout=60, retries=2, max_output_tokens=16000,
                  client_factory=genai.Client, sleep=time.sleep, clock=time.monotonic):
         self.project, self.location, self.model = project, location, model

@@ -7,6 +7,7 @@ from app.domain.entities import AuthenticatedUser, Document, OutputLanguage
 from app.domain.entities import Analysis, Interpretation, PageInfo, PreparedDocument, ProcessingLimits
 from contextlib import AbstractContextManager
 from datetime import datetime
+from app.domain.chat.entities import ChatModelRequest, ChatProviderResult
 
 
 class TokenVerifier(Protocol):
@@ -59,3 +60,8 @@ class PdfReader(Protocol):
 
 class LLMProvider(Protocol):
     def interpret(self, document: PreparedDocument, language: OutputLanguage, *, deadline: float) -> Interpretation: ...
+    def chat(self, request: ChatModelRequest) -> ChatProviderResult: ...
+
+
+class ChatUsageRepository(Protocol):
+    def increment_and_get(self, user_id: UUID, usage_date: date) -> int: ...

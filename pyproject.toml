@@ -17,3 +17,17 @@ source = ["app.domain", "app.application"]
 [tool.coverage.report]
 fail_under = 100
 show_missing = true
+
+[tool.ruff.lint]
+# Existing repository style permits compact control flow and semicolons.
+ignore = ["E701", "E702"]
+
+[tool.mypy]
+# The repository had no type-check baseline. Check the complete new chat feature;
+# imported legacy modules retain their existing typing until a separate cleanup.
+files = ["app/domain/chat", "app/application/chat.py", "app/api/chat.py", "app/schemas/chat.py", "app/infrastructure/llm/chat_provider.py", "app/infrastructure/persistence/chat_usage.py"]
+python_version = "3.13"
+follow_imports = "silent"
+ignore_missing_imports = true
+check_untyped_defs = true
+disallow_untyped_defs = true

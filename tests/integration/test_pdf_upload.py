@@ -9,7 +9,6 @@ import sys
 import pytest
 from sqlalchemy import select,func,update
 
-from app.domain.entities import OutputLanguage
 from app.domain.errors import ProcessingError
 from app.infrastructure.persistence.models import DocumentRow,ObligationRow,EvidenceRow
 from app.schemas.llm_output import InterpretationOutput
