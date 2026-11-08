@@ -85,6 +85,8 @@ class Interpretation:
     uncertainties: tuple[dict[str, str], ...] = field(repr=False)
     page_texts: tuple[dict[str, Any], ...] = field(repr=False)
     validation_warnings: tuple[dict[str, Any], ...] = ()
+    tasks: tuple[dict[str, Any], ...] = field(default=(), repr=False)
+    task_plan: Any = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +94,7 @@ class Analysis:
     document: Document
     obligations: tuple[dict[str, Any], ...] = field(repr=False)
     interpretation_verified: bool = False
+    tasks: tuple[dict[str, Any], ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)

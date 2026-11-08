@@ -1,5 +1,7 @@
 # Fase 3: evidencias verificadas y plazos deterministas
 
+Este documento conserva el alcance y los resultados históricos de fase 3. La [fase 4](phase-four-backend.md) añade planificación, persistencia y actualización de tareas y propagación de sus fechas en anchors. Las referencias siguientes a planificación pendiente, ausencia de tareas y prompt sin tareas describen el estado anterior.
+
 Implementación local del 2026-11-08 conforme al SAD v1.3: ADR-005, ADR-011, ADR-014 y secciones 8.5, 8.6 y 9.2. Se leyó el documento completo antes de implementar los motores y se ejecutó la suite base: **167 aprobadas, 16 PostgreSQL omitidas y 5 live excluidas**. Se conservaron los cambios de documentación de fase 2 que ya estaban en el directorio de trabajo.
 
 ## Comportamiento y decisiones

@@ -41,7 +41,8 @@ def test_happy_path_and_capacity_release(setup_pipeline):
     with pytest.raises(UploadRejected,match='service_busy'):
         pipeline.submit(user,b'x',OutputLanguage.ENGLISH,None)
     pipeline.run(user,document.id,b'%PDF-test')
-    assert [call.args[2] for call in repo.set_stage.call_args_list]==['extracting','interpreting','validating','persisting']
+    assert [call.args[2] for call in repo.set_stage.call_args_list]==['extracting','interpreting','validating','planning','persisting']
+    assert repo.complete.call_args.args[3].task_plan.tasks==()
     repo.complete.assert_called_once()
     assert pipeline.slots.acquire(blocking=False)
 

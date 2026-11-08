@@ -13,7 +13,7 @@ Reviewed against SAD v1.3, [the current architecture](architecture.md), [phase o
 - Authenticated PDF upload, bounded per-page extraction/rendering, fused Vertex interpretation and atomic candidate persistence, with status/analysis routes.
 - Five synthetic PDF fixtures exercised by real local extraction and mocked-model API/PostgreSQL tests. See [phase-two commands](#j-phase-two-upload-and-candidate-analysis).
 
-**Implemented in phase three:** deterministic digital evidence validation, calendar deadline resolution and owner-scoped anchor updates; see section K. Task planning/updates and account deletion remain outside this phase. A phase-one JSON metadata record still stays `queued`; use the separate upload route to schedule processing. Do not send multipart data to the JSON creation route or interpret `201` as analysis. Matching a quote does not verify the model's interpretation or legal accuracy.
+**Implemented through phase four:** evidence/date engines, anchor updates, deterministic task planning and checklist updates; see sections K (historical phase three) and L (current task contract). Account deletion remains outside these phases. A JSON metadata record stays `queued`; use the separate upload route to schedule processing. Do not interpret `201` as analysis. Matching a quote does not verify the model's interpretation or legal accuracy.
 
 Source and deployment can differ. At verification on **2026-11-07**, local OpenAPI included the four document operations, while Cloud Run revision `easyamt-backend-00008-bql` exposed only health/readiness routes. The phase-one source had not been released there. Always inspect the target's OpenAPI before trying CRUD; section F shows how.
 
@@ -989,6 +989,8 @@ Final ordinary regression result: **167 passed, 16 skipped, 5 deselected**. The 
 
 ## K. Phase-three evidence and deadlines
 
+This section retains the phase-three validation history. Current source additionally returns tasks and recalculates their dates; see L. Its previous prompt/live results do not validate the new phase-four prompt.
+
 The implementation and final report are in [phase-three-backend.md](phase-three-backend.md). No new paid Gemini call is needed to test the deterministic engines. Existing phase-two live results remain historical, separate evidence of model connectivity.
 
 ### K1. Focused deterministic checks
@@ -1156,3 +1158,141 @@ try {
 ```
 
 Each test records a `phase_three_summary` JUnit property with fixture name, model/location, counts of obligation/evidence/deadline states and deterministic warning codes. The metadata does not include document text, raw model responses or credentials. The live run exercises the reader/provider and pure engines; it does not write those responses to Supabase production or replace the real-user HTTP/storage acceptance procedure. No additional paid rerun followed the successful five-case run.
+
+## L. Phase-four task planning and checklist
+
+The [phase-four report](phase-four-backend.md) documents graph direction, canonical task instructions, duplicate/reference rules, cycle removal, due-date propagation, SQL mappings and limits. Tests below use mocked inference and incur no Vertex usage. The separately authorized [phase-four live follow-up](phase-four-vertex-live.md) recorded four passes and one structural-output failure on the scanned PDF with `phase4-v1`, followed by diagnosis of `relative_deadline_shape` and a passing scan-only check with `phase4-v2`.
+
+### L1. Focused tests
+
+Run from the repository root after installing the updated requirements. Activation is optional.
+
+```powershell
+$PhaseFourPython = '.\.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $PhaseFourPython)) { $PhaseFourPython = '.\tmp\validation-venv\Scripts\python.exe' }
+if (-not (Test-Path -LiteralPath $PhaseFourPython)) { throw 'Create an environment using section A1 first.' }
+& $PhaseFourPython -m pip install -r requirements.txt
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+& $PhaseFourPython -m pytest -q tests/unit/test_task_planner.py tests/unit/test_task_schema.py tests/unit/test_pipeline.py tests/integration/test_task_api.py
+if ($LASTEXITCODE -ne 0) { throw 'Phase-four focused checks failed.' }
+```
+
+Tests exercise empty/single/independent/linear/diamond/shared graphs, duplicate renaming, ambiguous/missing/self references, multiple cycles, stable ordering and ties, missing dates and reverse propagation. Model schema checks reject bad IDs/titles/priorities/extra fields and more than 30 tasks. API checks cover auth, ownership, blocking, reopen conflicts, idempotent timestamps, stage progress, rollback and no new inference on anchors.
+
+### L2. PostgreSQL, coverage and Docker
+
+Use an unused disposable container name. This script publishes a random loopback port, runs the full host suite, builds the application image and runs the same tests inside it against PostgreSQL 17.11. It never falls back to the application's DATABASE_URL. Only synthetic test credentials appear below. The image mounts no `.env`, Google ADC or production secrets and uses its own copied application code.
+
+```powershell
+$PhaseFourDbName = 'easyamt-phase4-pg'
+$PhaseFourRepo = (Get-Location).Path
+$PreviousIntegrationUrl = $env:INTEGRATION_DATABASE_URL
+$PreviousCoverageFile = $env:COVERAGE_FILE
+$PreviousBillableFlag = $env:EASYAMT_ALLOW_BILLABLE_TESTS
+$PhaseFourStarted = $false
+try {
+    docker run --rm --detach --name $PhaseFourDbName -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=easyamt-phase4-only -e POSTGRES_DB=easyamt_phase4_test -p '127.0.0.1::5432' postgres:17.11
+    if ($LASTEXITCODE -ne 0) { throw 'Disposable PostgreSQL creation failed.' }
+    $PhaseFourStarted = $true
+    $PhaseFourReady = $false
+    for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
+        docker exec $PhaseFourDbName pg_isready -U postgres -d easyamt_phase4_test | Out-Null
+        if ($LASTEXITCODE -eq 0) { $PhaseFourReady = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $PhaseFourReady) { throw 'Disposable PostgreSQL was not ready.' }
+    $PhaseFourPort = (docker port $PhaseFourDbName 5432).Trim()
+    if ($LASTEXITCODE -ne 0 -or $PhaseFourPort -notmatch '^127\.0\.0\.1:\d+$') { throw 'Unexpected database port.' }
+    $env:INTEGRATION_DATABASE_URL = 'postgresql+psycopg://postgres:easyamt-phase4-only@' + $PhaseFourPort + '/easyamt_phase4_test'
+    Remove-Item Env:EASYAMT_ALLOW_BILLABLE_TESTS -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path 'tmp/phase4-validation' -Force | Out-Null
+    $env:COVERAGE_FILE = Join-Path $PhaseFourRepo 'tmp/phase4-validation/.coverage'
+    & $PhaseFourPython -m coverage run -m pytest -q
+    if ($LASTEXITCODE -ne 0) { throw 'Full PostgreSQL suite failed.' }
+    & $PhaseFourPython -m coverage report
+    if ($LASTEXITCODE -ne 0) { throw 'Host coverage gate failed.' }
+    & $PhaseFourPython -m coverage html -d tmp/phase4-validation/htmlcov
+    if ($LASTEXITCODE -ne 0) { throw 'Coverage HTML generation failed.' }
+    docker build -t easyamt-backend:phase4 .
+    if ($LASTEXITCODE -ne 0) { throw 'Image build failed.' }
+    $PhaseFourDockerArgs = @(
+        'run', '--rm', ('--network=container:' + $PhaseFourDbName), '--entrypoint=python',
+        '--env', 'INTEGRATION_DATABASE_URL=postgresql+psycopg://postgres:easyamt-phase4-only@127.0.0.1:5432/easyamt_phase4_test',
+        '--env', 'COVERAGE_FILE=/validation/.coverage.container',
+        '--volume', ($PhaseFourRepo + '/tests:/app/tests:ro'),
+        '--volume', ($PhaseFourRepo + '/migrations:/app/migrations:ro'),
+        '--volume', ($PhaseFourRepo + '/pyproject.toml:/app/pyproject.toml:ro'),
+        '--volume', ($PhaseFourRepo + '/test_vertex.py:/app/test_vertex.py:ro'),
+        '--volume', ($PhaseFourRepo + '/tmp/phase4-validation:/validation'),
+        'easyamt-backend:phase4'
+    )
+    docker @PhaseFourDockerArgs -m coverage run -m pytest -q -p no:cacheprovider
+    if ($LASTEXITCODE -ne 0) { throw 'Container PostgreSQL suite failed.' }
+    docker @PhaseFourDockerArgs -m coverage report
+    if ($LASTEXITCODE -ne 0) { throw 'Container coverage gate failed.' }
+    docker @PhaseFourDockerArgs -m pip check
+    if ($LASTEXITCODE -ne 0) { throw 'Container dependency consistency failed.' }
+} finally {
+    if ($PhaseFourStarted) { docker stop $PhaseFourDbName | Out-Null }
+    if ($null -eq $PreviousIntegrationUrl) { Remove-Item Env:INTEGRATION_DATABASE_URL -ErrorAction SilentlyContinue }
+    else { $env:INTEGRATION_DATABASE_URL = $PreviousIntegrationUrl }
+    if ($null -eq $PreviousCoverageFile) { Remove-Item Env:COVERAGE_FILE -ErrorAction SilentlyContinue }
+    else { $env:COVERAGE_FILE = $PreviousCoverageFile }
+    if ($null -eq $PreviousBillableFlag) { Remove-Item Env:EASYAMT_ALLOW_BILLABLE_TESTS -ErrorAction SilentlyContinue }
+    else { $env:EASYAMT_ALLOW_BILLABLE_TESTS = $PreviousBillableFlag }
+}
+```
+
+The PostgreSQL cases exercise existing CHECKs/FKs/RLS and transaction savepoints, synthetic bypass-role ownership, task/edge insertion rollback, status/anchor rollback, no duplicate completion and cascade cleanup. Fixtures apply only the existing three baseline SQL files to the disposable `_test` database. No migration is required for tasks.
+
+### L3. Checklist operations from Windows PowerShell 5.1
+
+Reuse A5's `Invoke-TestHttp` helper (which accepts PATCH), `Assert-HttpStatus`, the target `$BaseUrl` and B's private headers for two synthetic users. Select a completed document owned by A whose checklist is safe to modify. A new real upload is billable; reading or updating an existing checklist and its anchors is not. No PowerShell 7-only HTTP switches are used.
+
+```powershell
+$PhaseFourDocumentId = $UploadDocumentId
+$PhaseFourPath = $BaseUrl + '/v1/documents/' + $PhaseFourDocumentId
+$Checklist = Invoke-TestHttp -Method GET -Uri ($PhaseFourPath + '/analysis') -Headers $HeadersA
+Assert-HttpStatus $Checklist 200
+$Checklist.Json.tasks | Select-Object id, position, status, priority, due_date, blocked
+$AvailableTask = @($Checklist.Json.tasks | Where-Object { $_.status -eq 'todo' -and -not $_.blocked }) | Select-Object -First 1
+if ($AvailableTask) {
+    $TaskPath = $BaseUrl + '/v1/tasks/' + $AvailableTask.id
+    $Done = Invoke-TestHttp -Method PATCH -Uri $TaskPath -Headers $HeadersA -Body @{ status = 'done' }
+    Assert-HttpStatus $Done 200
+    $Repeated = Invoke-TestHttp -Method PATCH -Uri $TaskPath -Headers $HeadersA -Body @{ status = 'done' }
+    Assert-HttpStatus $Repeated 200
+    if ($Done.Json.completed_at -ne $Repeated.Json.completed_at) { throw 'Completion was not idempotent.' }
+    $Foreign = Invoke-TestHttp -Method PATCH -Uri $TaskPath -Headers $HeadersB -Body @{ status = 'done' }
+    Assert-HttpStatus $Foreign 404
+}
+$Refreshed = Invoke-TestHttp -Method GET -Uri $PhaseFourPath -Headers $HeadersA
+Assert-HttpStatus $Refreshed 200
+$Refreshed.Json.tasks | Select-Object id, position, status, blocked, blocked_by
+```
+
+`depends_on` contains predecessor UUIDs; `blocked_by` contains only the unfinished predecessors and `blocked` is their nonempty check. Completing a blocked task returns 409 `task_blocked`. Reopening a prerequisite with any completed descendant returns 409 `task_has_completed_dependents`; reopen the descendants first. Unknown/foreign task IDs return 404, invalid status/extra fields 422, a non-completed document 409 and SQL failure 503. No task owner, title, date or dependency is writable through this route.
+
+The following controlled update recalculates obligation/task dates without inference. Use a synthetic document containing a receipt-relative obligation to see a change; absolute dates stay fixed. Keep response variables private and avoid logging quotes, tokens or full model outputs.
+
+```powershell
+$BeforeAnchors = Invoke-TestHttp -Method GET -Uri ($PhaseFourPath + '/analysis') -Headers $HeadersA
+Assert-HttpStatus $BeforeAnchors 200
+$TaskIds = @($BeforeAnchors.Json.tasks | ForEach-Object { $_.id })
+$EvidenceIds = @($BeforeAnchors.Json.obligations | ForEach-Object { $_.evidence | ForEach-Object { $_.id } })
+$Recalculated = Invoke-TestHttp -Method PATCH -Uri ($PhaseFourPath + '/anchors') -Headers $HeadersA -Body @{ receipt_date = '2026-11-08' }
+Assert-HttpStatus $Recalculated 200
+$AfterTaskIds = @($Recalculated.Json.tasks | ForEach-Object { $_.id })
+if ((($TaskIds | Sort-Object) -join ',') -ne (($AfterTaskIds | Sort-Object) -join ',')) { throw 'Task identities changed.' }
+$AfterEvidenceIds = @($Recalculated.Json.obligations | ForEach-Object { $_.evidence | ForEach-Object { $_.id } })
+if ((($EvidenceIds | Sort-Object) -join ',') -ne (($AfterEvidenceIds | Sort-Object) -join ',')) { throw 'Evidence identities changed.' }
+$Recalculated.Json.tasks | Select-Object id, position, due_date, status, depends_on, blocked
+```
+
+Positions may change when dates change; task IDs, edges, completion states/timestamps and evidence must remain. Clearing receipt_date recomputes from fresh obligation dates, removing obsolete inherited bounds rather than retaining old propagated dates. An invalid historical stored graph returns 409 `task_graph_invalid` without silently modifying its edges. Such records need explicit repair; the planner sanitizes new candidates before their first persistence.
+
+### L4. Validation record and release boundary
+
+The baseline was **267 ordinary passes, 19 PostgreSQL skips, 5 live deselections**. With the disposable database enabled, final host and Python 3.13.9 image validation each passed **370 tests, zero failures, 5 live deselections**, including all **26 PostgreSQL cases**, the five existing PDFs with human-authored task proposals and old fixtures exercising fallback. Domain/application statement and branch coverage is **100%** in both environments, with no implemented branch excluded. Image execution took 15.28 seconds. Dependency consistency, compilation, OpenAPI and documentation syntax/link checks also passed.
+
+The final dependency is NetworkX 3.6.1 to retain the declared Python 3.11 minimum; Python 3.13.9 remains the container target. All NetworkX imports stay in the planner module. No schema DDL, production write, deployment, new service or original-PDF persistence was performed. Initial implementation checks excluded live calls; the later authorized [Vertex follow-up](phase-four-vertex-live.md) initially passed four cases and failed the fully scanned PDF after the one allowed repair. Its subsequent diagnosis identified an inconsistent relative deadline. With prompt/repair v2, the scan passed in one request without repair (30.86 seconds), and ordinary regression passed 345 tests with 26 PostgreSQL skips and 5 live deselections. The other PDFs and Docker image have not been revalidated with v2; the original full-suite counts above remain historical.

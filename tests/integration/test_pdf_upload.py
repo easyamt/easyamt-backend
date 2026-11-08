@@ -200,7 +200,9 @@ def test_anchors_recompute_transactionally_without_inference_or_evidence_changes
     assert result['id']==original['document']['id'] and result['receipt_date']=='2026-11-08'
     assert result['obligations'][0]['deadline']['due_date']=='2026-11-22'
     assert result['obligations'][0]['deadline']['status']=='resolved'
-    assert result['obligations'][0]['evidence']==evidence and result['tasks']==[]
+    assert result['obligations'][0]['evidence']==evidence
+    assert len(result['tasks'])==1 and result['tasks'][0]['due_date']=='2026-11-22'
+    assert result['tasks'][0]['obligation_id']==result['obligations'][0]['id']
     assert not any(w.get('source')=='deadline_resolver' for w in result['warnings'])
     repeat=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-11-09'})
     assert repeat.json()['obligations'][0]['deadline']['due_date']=='2026-11-23'

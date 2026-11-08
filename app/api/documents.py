@@ -90,13 +90,18 @@ def document_analysis(document_id: UUID, request: Request, user: CurrentUser):
 def update_document_anchors(document_id: UUID, body: AnchorUpdate, request: Request, user: CurrentUser):
     with document_transaction(request) as repository:
         analysis = _use_cases(request, repository).set_anchors(user.id, document_id, body.model_dump(exclude_unset=True))
-        return {**DocumentOut.model_validate(analysis.document).model_dump(), 'obligations': analysis.obligations}
+        return {**DocumentOut.model_validate(analysis.document).model_dump(), 'obligations': analysis.obligations, 'tasks': analysis.tasks}
 
 
-@router.get("/{document_id}", response_model=DocumentOut, responses=problem_responses(404))
+@router.get("/{document_id}", response_model=DocumentDetailOut | DocumentOut, responses=problem_responses(404))
 def get_document(document_id: UUID, request: Request, user: CurrentUser):
     with document_transaction(request) as repository:
-        return _use_cases(request, repository).get(user.id, document_id)
+        use_cases = _use_cases(request, repository)
+        document = use_cases.get(user.id, document_id)
+        if document.status == 'completed':
+            analysis = use_cases.analysis(user.id, document_id)
+            return {**DocumentOut.model_validate(document).model_dump(), 'obligations': analysis.obligations, 'tasks': analysis.tasks}
+        return document
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT, responses=problem_responses(404))

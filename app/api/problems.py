@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app.domain.errors import AuthenticationUnavailable, DocumentNotFound, PersistenceUnavailable, Unauthorized
 from app.schemas.api import Problem
 from app.domain.errors import DocumentNotReady, InvalidAnchors, UploadRejected
+from app.domain.errors import TaskConflict
 
 
 def install_problem_handlers(api: FastAPI) -> None:
@@ -58,6 +59,13 @@ def install_problem_handlers(api: FastAPI) -> None:
     @api.exception_handler(DocumentNotReady)
     async def not_ready(request: Request, exc: DocumentNotReady):
         return response(409, 'document_not_ready', 'Analysis not ready', 'Check the document status before requesting its candidate interpretation.')
+
+    @api.exception_handler(TaskConflict)
+    async def task_conflict(request: Request, exc: TaskConflict):
+        detail = {'task_blocked':'Complete prerequisite tasks first.',
+                  'task_has_completed_dependents':'Reopen completed dependent tasks first.',
+                  'task_graph_invalid':'The saved task dependencies require repair before recalculation.'}[exc.code]
+        return response(409, exc.code, 'Task state conflict', detail)
 
 
 def problem_responses(*statuses: int) -> dict:

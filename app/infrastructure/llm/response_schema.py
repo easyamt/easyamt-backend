@@ -23,4 +23,8 @@ def vertex_response_schema() -> dict:
             for key, item in node.items() if key not in constraints
         }
 
-    return simplify(InterpretationOutput.model_json_schema())
+    schema = simplify(InterpretationOutput.model_json_schema())
+    # Historical offline fixtures may omit tasks, but new model calls must always
+    # supply the array explicitly (possibly empty), as the SAD contract requires.
+    schema['required'] = list(schema['properties'])
+    return schema

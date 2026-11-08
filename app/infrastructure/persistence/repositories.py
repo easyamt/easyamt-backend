@@ -6,10 +6,11 @@ from sqlalchemy import delete, select, update, func, text
 from sqlalchemy.orm import Session
 
 from app.domain.entities import Document, DocumentState, OutputLanguage
-from app.infrastructure.persistence.models import DocumentRow, ObligationRow, EvidenceRow
+from app.infrastructure.persistence.models import DocumentRow, ObligationRow, EvidenceRow, TaskRow, TaskDependencyRow
 from app.domain.entities import Analysis
-from app.domain.errors import DocumentNotFound, DocumentNotReady, InvalidAnchors, UploadRejected
+from app.domain.errors import DocumentNotFound, DocumentNotReady, InvalidAnchors, TaskConflict, UploadRejected
 from app.domain.deadline_resolver import resolve_deadline
+from app.domain.task_planner import PlannedTask, schedule_tasks
 
 
 def _document(row: DocumentRow) -> Document:
@@ -62,6 +63,8 @@ class SqlDocumentRepository:
 
     def delete(self, user_id: UUID, document_id: UUID) -> bool:
         # One scoped DELETE, rather than an unscoped delete after a separate check.
+        self.session.execute(delete(TaskDependencyRow).where(TaskDependencyRow.document_id == document_id, TaskDependencyRow.user_id == user_id))
+        self.session.execute(delete(TaskRow).where(TaskRow.document_id == document_id, TaskRow.user_id == user_id))
         result = self.session.execute(delete(DocumentRow).where(
             DocumentRow.id == document_id, DocumentRow.user_id == user_id,
         ))
@@ -102,7 +105,9 @@ class SqlDocumentRepository:
         ).with_for_update())
         if row is None:
             return False
-        # One transaction for candidates + document completion. No task rows are created.
+        # One transaction, guarded by document state: repeating complete cannot
+        # create duplicate obligations/tasks/dependencies after completion.
+        obligation_ids = {}
         for position, obligation in enumerate(result.obligations):
             deadline = obligation['deadline']
             candidate = ObligationRow(
@@ -118,6 +123,7 @@ class SqlDocumentRepository:
             )
             self.session.add(candidate)
             self.session.flush()  # Parent exists before composite child FKs.
+            obligation_ids[obligation['local_id']] = candidate.id
             for evidence in obligation['evidence']:
                 self.session.add(EvidenceRow(
                     document_id=document_id, obligation_id=candidate.id, user_id=user_id,
@@ -125,6 +131,19 @@ class SqlDocumentRepository:
                     match_score=round(evidence['match_score'] / 100, 4) if evidence['match_score'] is not None else None,
                     bounding_boxes=evidence['boxes'],
                 ))
+        task_ids, task_rows = {}, []
+        for task in result.task_plan.tasks:
+            task_row = TaskRow(user_id=user_id, document_id=document_id,
+                obligation_id=obligation_ids[task.obligation_id], title=task.title, description=task.description,
+                priority=task.priority, due_date=task.due_date, sort_order=task.position, is_completed=False)
+            self.session.add(task_row)
+            self.session.flush()
+            task_ids[task.local_id] = task_row.id
+            task_rows.append({'id': str(task_row.id), 'local_id': task.local_id, 'original_index': task.original_index})
+        for task in result.task_plan.tasks:
+            for dependency in task.depends_on:
+                self.session.add(TaskDependencyRow(user_id=user_id, document_id=document_id,
+                    task_id=task_ids[task.local_id], depends_on_task_id=task_ids[dependency]))
         metadata = {
             'code': 'interpretation_metadata', 'sender_name': result.sender_name, 'reference_number': result.reference_number,
             'page_sources': [{'page': p.info.number, 'source': p.info.source, 'warnings': list(p.info.warnings)} for p in prepared.pages],
@@ -135,7 +154,8 @@ class SqlDocumentRepository:
         row.letter_date, row.summary = result.letter_date, result.summary
         row.warnings = [
             {'code': 'unverified_analysis', 'message': 'Candidate interpretation; matching a quote does not verify its meaning or legal accuracy.'},
-            metadata, *result.uncertainties, *result.validation_warnings,
+            metadata, *result.uncertainties, *result.validation_warnings, *result.task_plan.warnings,
+            {'code': 'task_planning_metadata', 'tasks': task_rows},
         ]
         row.status, row.current_stage, row.error_code = 'completed', None, None
         row.analyzed_at = row.updated_at = datetime.now(timezone.utc)
@@ -187,7 +207,68 @@ class SqlDocumentRepository:
                               'match_score': float(e.match_score) * 100 if e.match_score is not None else None,
                               'boxes': e.bounding_boxes} for e in evidence],
             })
-        return Analysis(document, tuple(items))
+        return Analysis(document, tuple(items), tasks=self.checklist(user_id, document_id))
+
+    def checklist(self, user_id, document_id):
+        rows = self.session.scalars(select(TaskRow).where(
+            TaskRow.user_id == user_id, TaskRow.document_id == document_id,
+        ).order_by(TaskRow.sort_order, TaskRow.id)).all()
+        edges = self.session.scalars(select(TaskDependencyRow).where(
+            TaskDependencyRow.user_id == user_id, TaskDependencyRow.document_id == document_id,
+        )).all()
+        dependencies = {row.id: [] for row in rows}
+        for edge in edges:
+            dependencies[edge.task_id].append(edge.depends_on_task_id)
+        return tuple({'id': row.id, 'obligation_id': row.obligation_id, 'title': row.title,
+            'description': row.description, 'priority': row.priority, 'due_date': row.due_date,
+            'position': row.sort_order, 'status': 'done' if row.is_completed else 'todo',
+            'completed_at': row.completed_at, 'depends_on': sorted(dependencies[row.id], key=str)} for row in rows)
+
+    def task_document(self, user_id, task_id):
+        return self.session.scalar(select(TaskRow.document_id).where(TaskRow.id == task_id, TaskRow.user_id == user_id))
+
+    def lock_task_document(self, user_id, document_id):
+        row = self.session.scalar(select(DocumentRow).where(
+            DocumentRow.id == document_id, DocumentRow.user_id == user_id,
+        ).with_for_update())
+        if row is None:
+            raise DocumentNotFound
+        if row.status != 'completed':
+            raise DocumentNotReady
+
+    def set_task_status(self, user_id, document_id, task_id, status):
+        row = self.session.scalar(select(TaskRow).where(TaskRow.id == task_id,
+            TaskRow.user_id == user_id, TaskRow.document_id == document_id))
+        if row is None:
+            raise DocumentNotFound
+        completed = status == 'done'
+        if row.is_completed != completed:
+            row.is_completed = completed
+            row.completed_at = datetime.now(timezone.utc) if completed else None
+            row.updated_at = datetime.now(timezone.utc)
+        self.session.flush()
+
+    def _reschedule_tasks(self, user_id, document):
+        rows = self.session.scalars(select(TaskRow).where(TaskRow.user_id == user_id,
+            TaskRow.document_id == document.id).order_by(TaskRow.sort_order, TaskRow.id)).all()
+        obligations = self.session.scalars(select(ObligationRow).where(ObligationRow.user_id == user_id,
+            ObligationRow.document_id == document.id)).all()
+        dates = {row.id: row.due_date if row.deadline_status == 'resolved' else None for row in obligations}
+        metadata = next((w for w in document.warnings if isinstance(w, dict) and w.get('code') == 'task_planning_metadata'), {})
+        original = {item['id']: item['original_index'] for item in metadata.get('tasks', [])}
+        dependencies = {item['id']: item['depends_on'] for item in self.checklist(user_id, document.id)}
+        plan = schedule_tasks(tuple(PlannedTask(str(row.id), row.title,
+            str(row.obligation_id) if row.obligation_id else None, row.priority,
+            original.get(str(row.id), index), dates.get(row.obligation_id),
+            depends_on=tuple(str(dep) for dep in dependencies[row.id])) for index, row in enumerate(rows)))
+        if plan.warnings:
+            # Recalculation may update dates/order, never silently edit an already
+            # persisted graph. Invalid legacy edges require explicit repair.
+            raise TaskConflict('task_graph_invalid')
+        by_id = {str(row.id): row for row in rows}
+        for task in plan.tasks:
+            row = by_id[task.local_id]
+            row.due_date, row.sort_order = task.due_date, task.position
 
     def set_anchors(self, user_id, document_id, changes):
         row = self.session.scalar(select(DocumentRow).where(
@@ -219,4 +300,6 @@ class SqlDocumentRepository:
             warnings.extend({'code': code, 'ref': item.local_key, 'source': 'deadline_resolver'} for code in result.warnings)
         row.warnings = warnings
         row.updated_at = datetime.now(timezone.utc)
+        self.session.flush()
+        self._reschedule_tasks(user_id, row)
         self.session.flush()

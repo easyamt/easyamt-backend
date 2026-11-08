@@ -12,7 +12,7 @@ import httpx2
 
 from app.domain.entities import OutputLanguage, PreparedDocument
 from app.domain.errors import ProcessingError
-from app.infrastructure.llm.prompts import PROMPT_VERSION, SYSTEM_INSTRUCTION
+from app.infrastructure.llm.prompts import PROMPT_VERSION, SYSTEM_INSTRUCTION, SCHEMA_REPAIR_INSTRUCTION
 from app.infrastructure.llm.response_schema import vertex_response_schema
 from app.schemas.llm_output import InterpretationOutput
 
@@ -68,7 +68,7 @@ class GeminiProvider:
                         raise ProcessingError('llm_invalid_output') from None
                     repair = True
                     # Do not echo model output or validation inputs into a second prompt/log.
-                    parts = parts + [types.Part.from_text(text='Your previous output failed structural validation. Return a complete valid JSON object matching the schema and the numbered input pages. Do not add fields or change evidence language.')]
+                    parts = parts + [types.Part.from_text(text=SCHEMA_REPAIR_INSTRUCTION)]
                     continue
                 usage = response.usage_metadata
                 logger.info('vertex_result model=%s prompt_version=%s attempts=%s repair=%s total_tokens=%s',

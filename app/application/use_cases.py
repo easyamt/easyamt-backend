@@ -7,6 +7,8 @@ from app.domain.entities import Document, OutputLanguage
 from app.domain.errors import DocumentNotFound
 from app.domain.ports import DocumentRepository
 from app.domain.deadline_resolver import is_overdue
+from app.domain.task_planner import task_blockers, completed_dependents
+from app.domain.errors import TaskConflict
 
 
 class DocumentUseCases:
@@ -44,8 +46,25 @@ class DocumentUseCases:
         instant = self.now()
         items = tuple(dict(item, deadline=dict(item['deadline'], overdue=is_overdue(
             item['deadline']['due_date'], self.app_timezone, now=instant))) for item in analysis.obligations)
-        return replace(analysis, obligations=items)
+        return replace(analysis, obligations=items, tasks=task_blockers(analysis.tasks))
 
     def set_anchors(self, user_id: UUID, document_id: UUID, changes: dict):
         self.repository.set_anchors(user_id, document_id, changes)
         return self.analysis(user_id, document_id)
+
+    def update_task(self, user_id: UUID, task_id: UUID, status: str):
+        document_id = self.repository.task_document(user_id, task_id)
+        if document_id is None:
+            raise DocumentNotFound
+        self.repository.lock_task_document(user_id, document_id)
+        tasks = task_blockers(self.repository.checklist(user_id, document_id))
+        task = next((item for item in tasks if item['id'] == task_id), None)
+        if task is None:
+            raise DocumentNotFound
+        if status != task['status']:
+            if status == 'done' and task['blocked']:
+                raise TaskConflict('task_blocked')
+            if status == 'todo' and completed_dependents(tasks, task_id):
+                raise TaskConflict('task_has_completed_dependents')
+        self.repository.set_task_status(user_id, document_id, task_id, status)
+        return next(item for item in task_blockers(self.repository.checklist(user_id, document_id)) if item['id'] == task_id)
