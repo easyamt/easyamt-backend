@@ -59,3 +59,7 @@ class PdfReader(Protocol):
 
 class LLMProvider(Protocol):
     def interpret(self, document: PreparedDocument, language: OutputLanguage, *, deadline: float) -> Interpretation: ...
+
+
+class Geocoder(Protocol):
+    def geocode(self, location: dict, *, deadline: float) -> dict: ...

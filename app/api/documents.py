@@ -90,7 +90,7 @@ def document_analysis(document_id: UUID, request: Request, user: CurrentUser):
 def update_document_anchors(document_id: UUID, body: AnchorUpdate, request: Request, user: CurrentUser):
     with document_transaction(request) as repository:
         analysis = _use_cases(request, repository).set_anchors(user.id, document_id, body.model_dump(exclude_unset=True))
-        return {**DocumentOut.model_validate(analysis.document).model_dump(), 'obligations': analysis.obligations, 'tasks': analysis.tasks}
+        return {**DocumentOut.model_validate(analysis.document).model_dump(), 'obligations': analysis.obligations, 'tasks': analysis.tasks, 'important_locations': analysis.important_locations}
 
 
 @router.get("/{document_id}", response_model=DocumentDetailOut | DocumentOut, responses=problem_responses(404))
@@ -100,7 +100,7 @@ def get_document(document_id: UUID, request: Request, user: CurrentUser):
         document = use_cases.get(user.id, document_id)
         if document.status == 'completed':
             analysis = use_cases.analysis(user.id, document_id)
-            return {**DocumentOut.model_validate(document).model_dump(), 'obligations': analysis.obligations, 'tasks': analysis.tasks}
+            return {**DocumentOut.model_validate(document).model_dump(), 'obligations': analysis.obligations, 'tasks': analysis.tasks, 'important_locations': analysis.important_locations}
         return document
 
 

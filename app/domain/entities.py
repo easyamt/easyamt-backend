@@ -87,6 +87,7 @@ class Interpretation:
     validation_warnings: tuple[dict[str, Any], ...] = ()
     tasks: tuple[dict[str, Any], ...] = field(default=(), repr=False)
     task_plan: Any = field(default=None, repr=False)
+    important_locations: tuple[dict[str, Any], ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,7 @@ class Analysis:
     obligations: tuple[dict[str, Any], ...] = field(repr=False)
     interpretation_verified: bool = False
     tasks: tuple[dict[str, Any], ...] = field(default=(), repr=False)
+    important_locations: tuple[dict[str, Any], ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)

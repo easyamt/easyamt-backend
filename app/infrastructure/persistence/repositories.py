@@ -6,7 +6,7 @@ from sqlalchemy import delete, select, update, func, text
 from sqlalchemy.orm import Session
 
 from app.domain.entities import Document, DocumentState, OutputLanguage
-from app.infrastructure.persistence.models import DocumentRow, ObligationRow, EvidenceRow, TaskRow, TaskDependencyRow
+from app.infrastructure.persistence.models import DocumentRow, DocumentLocationRow, ObligationRow, EvidenceRow, TaskRow, TaskDependencyRow
 from app.domain.entities import Analysis
 from app.domain.errors import DocumentNotFound, DocumentNotReady, InvalidAnchors, TaskConflict, UploadRejected
 from app.domain.deadline_resolver import resolve_deadline
@@ -62,6 +62,7 @@ class SqlDocumentRepository:
         return _document(row) if row is not None else None
 
     def delete(self, user_id: UUID, document_id: UUID) -> bool:
+        self.session.execute(delete(DocumentLocationRow).where(DocumentLocationRow.document_id == document_id, DocumentLocationRow.user_id == user_id))
         # One scoped DELETE, rather than an unscoped delete after a separate check.
         self.session.execute(delete(TaskDependencyRow).where(TaskDependencyRow.document_id == document_id, TaskDependencyRow.user_id == user_id))
         self.session.execute(delete(TaskRow).where(TaskRow.document_id == document_id, TaskRow.user_id == user_id))
@@ -131,6 +132,18 @@ class SqlDocumentRepository:
                     match_score=round(evidence['match_score'] / 100, 4) if evidence['match_score'] is not None else None,
                     bounding_boxes=evidence['boxes'],
                 ))
+        for position, location in enumerate(result.important_locations):
+            coordinates = location.get('coordinates') or {}
+            self.session.add(DocumentLocationRow(
+                user_id=user_id, document_id=document_id, name=location['name'],
+                category=location['category'], address=location.get('address'),
+                city=location.get('city'), country=location.get('country'),
+                source_page=location.get('source_page'), source_quote=location.get('source_quote'),
+                confidence=location.get('confidence'), geocoding_status=location.get('geocoding_status', 'unavailable'),
+                normalized_address=location.get('normalized_address'),
+                latitude=coordinates.get('latitude'), longitude=coordinates.get('longitude'),
+                sort_order=position,
+            ))
         task_ids, task_rows = {}, []
         for task in result.task_plan.tasks:
             task_row = TaskRow(user_id=user_id, document_id=document_id,
@@ -207,7 +220,19 @@ class SqlDocumentRepository:
                               'match_score': float(e.match_score) * 100 if e.match_score is not None else None,
                               'boxes': e.bounding_boxes} for e in evidence],
             })
-        return Analysis(document, tuple(items), tasks=self.checklist(user_id, document_id))
+        location_rows = self.session.scalars(select(DocumentLocationRow).where(
+            DocumentLocationRow.document_id == document_id, DocumentLocationRow.user_id == user_id,
+        ).order_by(DocumentLocationRow.sort_order, DocumentLocationRow.id)).all()
+        locations = tuple({
+            'id': row.id, 'name': row.name, 'category': row.category,
+            'address': row.address, 'city': row.city, 'country': row.country,
+            'source_page': row.source_page, 'source_quote': row.source_quote,
+            'confidence': row.confidence, 'geocoding_status': row.geocoding_status,
+            'normalized_address': row.normalized_address,
+            'coordinates': {'latitude': float(row.latitude), 'longitude': float(row.longitude)}
+                if row.latitude is not None and row.longitude is not None else None,
+        } for row in location_rows)
+        return Analysis(document, tuple(items), tasks=self.checklist(user_id, document_id), important_locations=locations)
 
     def checklist(self, user_id, document_id):
         rows = self.session.scalars(select(TaskRow).where(

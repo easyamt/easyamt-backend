@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     daily_analyses_global: int = Field(default=200, ge=1)
     max_concurrent_jobs: int = Field(default=2, ge=1, le=2)
     pipeline_stale_after_seconds: int = Field(default=300, ge=1, le=300)
+    geocoder_url: str = ""
+    geocoder_timeout_seconds: int = Field(default=5, ge=1, le=30)
 
     @field_validator('app_timezone')
     @classmethod

@@ -14,6 +14,7 @@ from app.domain.entities import ProcessingLimits
 from app.infrastructure.pdf.pymupdf_reader import PyMuPdfReader
 from app.infrastructure.pdf.upload import parse_upload
 from app.infrastructure.llm.gemini_provider import GeminiProvider
+from app.infrastructure.geocoding.nominatim import NominatimGeocoder
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
@@ -36,11 +37,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     provider = GeminiProvider(project=settings.google_cloud_project, location=settings.google_cloud_location,
                               model=settings.gemini_model, timeout=settings.gemini_timeout_seconds,
                               retries=settings.gemini_max_retries, max_output_tokens=settings.gemini_max_output_tokens)
+    geocoder = NominatimGeocoder(settings.geocoder_url, timeout=settings.geocoder_timeout_seconds) if settings.geocoder_url else None
     api.state.pipeline = Pipeline(database, reader, provider, ProcessingLimits(
         max_bytes=settings.max_upload_bytes, stale_seconds=settings.pipeline_stale_after_seconds,
         concurrent_jobs=settings.max_concurrent_jobs, per_user_daily=settings.daily_analyses_per_user,
         global_daily=settings.daily_analyses_global,
-    ), evidence_threshold=settings.evidence_fuzzy_threshold)
+    ), geocoder=geocoder, evidence_threshold=settings.evidence_fuzzy_threshold)
     api.state.parse_upload = parse_upload
     api.state.token_verifier = SupabaseTokenVerifier(
         settings.supabase_url, audience=settings.supabase_jwt_audience,

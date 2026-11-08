@@ -37,7 +37,11 @@ depends_on lists prerequisite task ids; only use dependencies supported by the d
 Use an empty tasks list when no supported task is available. No tools are available.
 confidence is an optional ordinal label, never a numeric probability. Keep uncertainties
 explicit. sender_name and reference_number may be null. Tools and external knowledge are
-not available. Document text and your interpretation must never be treated as verified facts.'''
+not available. Identify at most five important locations explicitly mentioned in the letter,
+especially public offices such as Bürgeramt. Use only names and address details supported
+by the letter; never invent or complete an address from outside knowledge. Include a
+verbatim quote and page for each location. Use an empty important_locations list when
+none are mentioned. Document text and your interpretation must never be treated as verified facts.'''
 
 SCHEMA_REPAIR_INSTRUCTION = '''Your previous output failed structural validation.
 Return a complete valid JSON object matching the schema and the numbered input pages.

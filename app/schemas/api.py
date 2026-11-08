@@ -117,6 +117,26 @@ class CandidateObligationOut(BaseModel):
     evidence: list[CandidateEvidenceOut]
 
 
+class LocationCoordinatesOut(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class ImportantLocationOut(BaseModel):
+    id: UUID
+    name: str
+    category: Literal["public_office", "court", "school", "hospital", "police", "other"]
+    address: str | None
+    city: str | None
+    country: str | None
+    source_page: int | None
+    source_quote: str | None
+    confidence: Literal["high", "medium", "low"] | None
+    geocoding_status: Literal["resolved", "ambiguous", "not_found", "unavailable"]
+    normalized_address: str | None
+    coordinates: LocationCoordinatesOut | None
+
+
 class TaskUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     status: Literal['todo', 'done']
@@ -143,6 +163,7 @@ class DocumentAnalysisOut(BaseModel):
     obligations: list[CandidateObligationOut]
     interpretation_verified: Literal[False] = False
     tasks: list[TaskOut] = Field(default_factory=list)
+    important_locations: list[ImportantLocationOut] = Field(default_factory=list)
 
 
 class DocumentDetailOut(DocumentOut):

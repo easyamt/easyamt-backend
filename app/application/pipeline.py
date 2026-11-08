@@ -8,7 +8,7 @@ from uuid import UUID
 
 from app.domain.entities import OutputLanguage, ProcessingLimits
 from app.domain.errors import DocumentNotFound, PersistenceUnavailable, ProcessingError, UploadRejected
-from app.domain.ports import DocumentStore, LLMProvider, PdfReader
+from app.domain.ports import DocumentStore, Geocoder, LLMProvider, PdfReader
 from app.application.stages.interpret import unified_pages
 from app.application.stages.validate import validate_interpretation
 from app.application.stages.plan import plan_interpretation
@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 class Pipeline:
     def __init__(self, store: DocumentStore, reader: PdfReader, provider: LLMProvider,
-                 limits: ProcessingLimits, *, clock=time.monotonic, evidence_threshold=90):
-        self.store, self.reader, self.provider, self.limits = store, reader, provider, limits
+                 limits: ProcessingLimits, *, geocoder: Geocoder | None = None, clock=time.monotonic, evidence_threshold=90):
+        self.store, self.reader, self.provider, self.limits, self.geocoder = store, reader, provider, limits, geocoder
         self.slots = BoundedSemaphore(limits.concurrent_jobs)
         self.clock = clock
         self.evidence_threshold = evidence_threshold
@@ -52,6 +52,7 @@ class Pipeline:
             result = self.provider.interpret(prepared, document.output_language, deadline=deadline)
             self._stage(user_id, document_id, 'validating', deadline)
             result = validate_interpretation(prepared, result, receipt_date=document.receipt_date, threshold=self.evidence_threshold)
+            result = self._geocode_locations(result, deadline)
             prepared = unified_pages(prepared, result)
             self._stage(user_id, document_id, 'planning', deadline)
             result = plan_interpretation(result)
@@ -69,6 +70,19 @@ class Pipeline:
             self._fail(user_id, document_id, 'internal_error')
         finally:
             self.slots.release()
+
+    def _geocode_locations(self, result, deadline):
+        if self.geocoder is None:
+            return result
+        locations = []
+        for location in result.important_locations:
+            try:
+                locations.append({**location, **self.geocoder.geocode(location, deadline=deadline)})
+            except Exception:
+                logger.warning('location_geocoding_failed', exc_info=True)
+                locations.append({**location, 'geocoding_status': 'unavailable', 'coordinates': None, 'normalized_address': None})
+        from dataclasses import replace
+        return replace(result, important_locations=tuple(locations))
 
     def _stage(self, user_id, document_id, stage, deadline):
         if self.clock() >= deadline:

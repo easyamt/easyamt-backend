@@ -74,6 +74,17 @@ class TaskCandidate(StrictOutput):
         return self
 
 
+class ImportantLocationCandidate(StrictOutput):
+    name: str = Field(min_length=1, max_length=500)
+    category: Literal["public_office", "court", "school", "hospital", "police", "other"]
+    address: str | None = Field(max_length=1000)
+    city: str | None = Field(max_length=200)
+    country: str | None = Field(max_length=100)
+    source_page: int = Field(ge=1)
+    source_quote: str = Field(min_length=15, max_length=3000)
+    confidence: Literal["high", "medium", "low"] | None
+
+
 class InterpretationOutput(StrictOutput):
     document_type: Literal["request_for_additional_documents", "decision_notice", "appointment_invitation", "payment_demand", "hearing_notice", "information_only", "other"]
     detected_language: str = Field(min_length=2, max_length=10)
@@ -85,9 +96,11 @@ class InterpretationOutput(StrictOutput):
     uncertainties: list[Uncertainty] = Field(max_length=30)
     page_texts: list[RecognizedPage] = Field(max_length=8)
     tasks: list[TaskCandidate] = Field(default_factory=list, max_length=30)
+    important_locations: list[ImportantLocationCandidate] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def page_and_reference_bounds(self, info: ValidationInfo):
+        count = info.context["page_count"] if info.context else 0
         ids = [o.local_id for o in self.obligations]
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate_obligation_id")
@@ -95,7 +108,6 @@ class InterpretationOutput(StrictOutput):
         if len(set(pages)) != len(pages):
             raise ValueError("duplicate_recognition_page")
         if info.context:
-            count = info.context["page_count"]
             visual = info.context["visual_pages"]
             if set(pages) != set(visual):
                 raise ValueError("recognition_pages_must_match_visual_input")
@@ -103,6 +115,8 @@ class InterpretationOutput(StrictOutput):
                 raise ValueError("evidence_page_out_of_range")
         if any(len(x) > 500 for o in self.obligations for x in o.required_documents):
             raise ValueError("required_document_too_long")
+        if info.context and any(location.source_page > count for location in self.important_locations):
+            raise ValueError("location_page_out_of_range")
         return self
 
     def to_domain(self) -> Interpretation:
@@ -114,4 +128,5 @@ class InterpretationOutput(StrictOutput):
             uncertainties=tuple(u.model_dump() for u in self.uncertainties),
             page_texts=tuple(p.model_dump() for p in self.page_texts),
             tasks=tuple(task.model_dump() for task in self.tasks),
+            important_locations=tuple(location.model_dump() for location in self.important_locations),
         )
