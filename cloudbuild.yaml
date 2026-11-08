@@ -45,8 +45,8 @@ steps:
           --service-account="easyamt-backend@$PROJECT_ID.iam.gserviceaccount.com" \
           --port=8080 --cpu=1 --memory=1Gi --concurrency=8 --timeout=300 \
           --no-cpu-throttling --min-instances=1 --max-instances=1 \
-          --startup-probe='httpGet.path=/healthz,httpGet.port=8080,periodSeconds=5,timeoutSeconds=2,failureThreshold=24' \
-          --liveness-probe='httpGet.path=/healthz,httpGet.port=8080,periodSeconds=30,timeoutSeconds=2,failureThreshold=3' \
+          --startup-probe='httpGet.path=/health,httpGet.port=8080,periodSeconds=5,timeoutSeconds=2,failureThreshold=24' \
+          --liveness-probe='httpGet.path=/health,httpGet.port=8080,periodSeconds=30,timeoutSeconds=2,failureThreshold=3' \
           --update-env-vars="APP_ENV=production,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_REGION}" \
           --labels="managed-by=cloud-build,commit-sha=$COMMIT_SHA" \
           --quiet

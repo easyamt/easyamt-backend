@@ -78,18 +78,19 @@ Open [API documentation](http://127.0.0.1:8000/docs) to explore and execute the 
 
 | Endpoint | Purpose | Successful response |
 | --- | --- | --- |
-| `GET /healthz` | Checks that the API is running | `200` with `{"status":"ok"}` |
-| `GET /readyz` | Checks PostgreSQL connectivity with `SELECT 1` | `200` with `{"status":"ready"}` |
+| `GET /health` | Checks that the API is running | `200` with `{"status":"ok"}` |
+| `GET /ready` | Checks PostgreSQL connectivity with `SELECT 1` | `200` with `{"status":"ready"}` |
 | `GET /openapi.json` | Returns the API contract | `200` with the OpenAPI schema |
 | `GET /docs` | Interactive documentation in development | Swagger UI |
 
 `SELECT 1` checks database connectivity without reading or changing document data.
+The existing `/healthz` and `/readyz` aliases remain available locally. Use `/health` and `/ready` on Cloud Run because its frontend reserves some paths ending in `z`.
 
 With the server running, open a second PowerShell terminal:
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/healthz
-Invoke-RestMethod http://127.0.0.1:8000/readyz
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:8000/ready
 ```
 
 ## Tests

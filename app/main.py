@@ -18,9 +18,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.settings = settings
     api.state.database = database
     api.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()], allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"])
+    # Cloud Run reserves some paths ending in z at its public frontend.
+    @api.get("/health", tags=["health"])
     @api.get("/healthz", tags=["health"])
     def health() -> dict[str, str]:
         return {"status": "ok"}
+    @api.get("/ready", tags=["health"])
     @api.get("/readyz", tags=["health"])
     def ready() -> JSONResponse:
         if database.is_ready():

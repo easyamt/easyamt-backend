@@ -28,14 +28,14 @@ spec:
               memory: 1Gi
           startupProbe:
             httpGet:
-              path: /healthz
+              path: /health
               port: 8080
             periodSeconds: 5
             timeoutSeconds: 2
             failureThreshold: 24
           livenessProbe:
             httpGet:
-              path: /healthz
+              path: /health
               port: 8080
             periodSeconds: 30
             timeoutSeconds: 2

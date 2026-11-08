@@ -22,7 +22,7 @@ Do not set `GOOGLE_APPLICATION_CREDENTIALS`, Google API keys or external identit
 
 ## 3. Container and background work
 
-The Dockerfile uses the platform-provided `PORT`, listens on `0.0.0.0` and runs one uvicorn worker. Cloud Run startup/liveness probes use `/healthz`; Docker `HEALTHCHECK` does not configure Cloud Run probes. `/readyz` checks PostgreSQL separately during release verification.
+The Dockerfile uses the platform-provided `PORT`, listens on `0.0.0.0` and runs one uvicorn worker. Cloud Run startup/liveness probes use `/health`; Docker `HEALTHCHECK` does not configure Cloud Run probes. `/ready` checks PostgreSQL separately during release verification. Existing `/healthz` and `/readyz` aliases are retained locally; use the new aliases externally because Cloud Run reserves some URL paths ending in `z` and may return its own 404 before reaching FastAPI.
 
 The MVP upload returns 202 while an in-process task continues. To preserve this, the template uses instance-based billing (CPU throttling disabled), one minimum instance and one maximum instance. This prevents CPU suspension after the response and preserves the in-memory job cap. Idle charges apply; free hosting is not promised. External keep-alive pings are unnecessary.
 
@@ -42,7 +42,7 @@ The template does not change invoker IAM. Keep the service private while user au
 
 ## 5. Release verification
 
-Confirm the revision's `easyamt-backend` account, region, image digest, CPU allocation and instance limits. Check `/healthz` and `/readyz` with the invocation method allowed by the service IAM policy. After the adapter exists, make a synthetic Vertex request using runtime ADC and verify usage/credits. Exercise token renewal, model/region failures and watchdog recovery. Logs go to Cloud Logging under the existing content-free policy. Verify Cloud Run/Vertex budget alerts and application quotas; alerts do not stop spending.
+Confirm the revision's `easyamt-backend` account, region, image digest, CPU allocation and instance limits. Check `/health` and `/ready` with the invocation method allowed by the service IAM policy. After the adapter exists, make a synthetic Vertex request using runtime ADC and verify usage/credits. Exercise token renewal, model/region failures and watchdog recovery. Logs go to Cloud Logging under the existing content-free policy. Verify Cloud Run/Vertex budget alerts and application quotas; alerts do not stop spending.
 
 ## 6. Automatic deployment from GitHub main
 
@@ -52,7 +52,7 @@ The build identity is `easyamt-cloud-build@gen-lang-client-0222987100.iam.gservi
 
 Official builder images are pinned by digest. Tests run inside the newly built Python 3.13 container with test files mounted read-only; no production secrets or ADC credentials are injected into that test container. A test failure prevents the push/deploy steps. The image is tagged with `COMMIT_SHA`, resolved to its digest, and deployed by digest. Cloud Run receives the existing single-instance, always-allocated CPU settings and HTTP probes. CPU/minimum-instance idle costs apply.
 
-The deployment never disables the invoker IAM check or grants public invocation. New services stay private. It updates only hosting/basic Vertex environment settings; Supabase secret references, the verified model and CORS settings must be configured separately and are preserved. The initial scaffold can serve `/healthz` while `/readyz` returns 503 until the database configuration exists.
+The deployment never disables the invoker IAM check or grants public invocation. New services stay private. It updates only hosting/basic Vertex environment settings; Supabase secret references, the verified model and CORS settings must be configured separately and are preserved. The initial scaffold can serve `/health` while `/ready` returns 503 until the database configuration exists.
 
 For the initial GitHub connection, the Cloud Build service agent temporarily needs Secret Manager Admin to create its OAuth secret. After installation reaches `COMPLETE`, restrict it to Secret Accessor on that connection's specific secret and remove the temporary project-wide Admin grant. Never read or copy the OAuth token into source code. GitHub authorization/application installation must be completed by an authorized user and can require organization approval.
 
@@ -73,5 +73,6 @@ Pushing to `main` after trigger creation runs it automatically. If the configura
 - https://cloud.google.com/run/docs/container-contract
 - https://cloud.google.com/run/docs/configuring/secrets
 - https://cloud.google.com/run/docs/configuring/healthchecks
+- https://cloud.google.com/run/docs/known-issues#reserved-url-paths
 - https://cloud.google.com/build/docs/automating-builds/github/connect-repo-github
 - https://cloud.google.com/build/docs/deploying-builds/deploy-cloud-run
