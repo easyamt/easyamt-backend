@@ -27,7 +27,7 @@ No migrations have been applied. Readiness now checks PostgreSQL with SELECT 1.
 Gemini remains the model family; Vertex AI is the Google Cloud access service.
 The LLMProvider boundary and domain/application design remain the same.
 Developer API keys are removed from settings. Vertex mode is enforced.
-Project, EU Vertex location and model are explicit configuration. The backend runs in europe-west3; Vertex model availability and residency conditions must be checked separately, without a silent global fallback.
+Project, EU Vertex location and model are explicit configuration. Cloud Run hosts the backend in europe-west3; Gemini 3.8 Flash inference uses the EU multi-region location eu. These locations are separate: europe-west3 is not an available inference endpoint for this model. The SDK selects aiplatform.eu.rep.googleapis.com for eu; no global fallback is allowed. Model access and residency conditions must still be verified for the chosen project.
 Authentication uses ADC: developer OAuth locally; the attached easyamt-backend service account and metadata service provide short-lived credentials on Cloud Run.
 The runtime account has roles/aiplatform.user in the Vertex project. Its attachment and IAM permissions are deployment configuration, not application token-exchange code. Google service-account JSON keys and Workload Identity Federation are not part of this runtime architecture; GOOGLE_APPLICATION_CREDENTIALS must be absent on Cloud Run.
 See [Vertex setup](vertex-ai.md). No live cloud connection or credit eligibility has been verified.

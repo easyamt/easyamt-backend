@@ -12,7 +12,7 @@ Pin and validate the SDK version when implementing that adapter. Do not use the 
 2. Confirm credit eligibility, expiry and applicable Vertex AI services in that account. Credit coverage is not guaranteed by selecting Vertex alone.
 3. Enable aiplatform.googleapis.com (Vertex AI API) and run.googleapis.com (hosting). See [deployment](cloud-run.md) for image publishing and secret storage.
 4. Create the dedicated runtime service account easyamt-backend and grant it roles/aiplatform.user in the Vertex project. Attach it to Cloud Run at deployment; do not create or download a JSON key. Organization restrictions on key creation can remain in force.
-5. Deploy the backend in europe-west3. Verify model availability separately in the selected EU Vertex location (start with europe-west3); explicitly approve another EU inference location if needed. Hosting location alone does not guarantee availability or data residency. Set GOOGLE_CLOUD_LOCATION and GEMINI_MODEL accordingly. Do not silently fall back to global.
+5. Deploy the backend in europe-west3 and configure Vertex inference separately: GOOGLE_CLOUD_LOCATION=eu and GEMINI_MODEL=gemini-3.8-flash. Gemini 3.8 Flash is offered at global/us/eu endpoints; a request to its europe-west3 endpoint returned 404 NOT_FOUND. The SDK selects https://aiplatform.eu.rep.googleapis.com for eu. No global fallback is allowed. Verify model access and the applicable processing/residency terms in the project.
 6. Set Cloud Billing budgets/alerts and Vertex quotas. Budget alerts do not stop spending; application quotas remain necessary.
 7. Confirm residency/caching/abuse-monitoring conditions for that model/location before relying on them.
 
@@ -26,8 +26,8 @@ In your existing .env, remove GEMINI_API_KEY and add:
 ```dotenv
 GOOGLE_GENAI_USE_VERTEXAI=true
 GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID
-GOOGLE_CLOUD_LOCATION=europe-west3
-GEMINI_MODEL=YOUR_VERIFIED_MODEL_ID
+GOOGLE_CLOUD_LOCATION=eu
+GEMINI_MODEL=gemini-3.8-flash
 ```
 A regular gcloud auth login alone does not set up ADC. Do not put OAuth tokens in .env.
 Existing .env files are private and were not overwritten by this migration.
@@ -52,4 +52,6 @@ A mounted credential path on the host is not automatically available inside loca
 - https://cloud.google.com/run/docs/securing/service-identity
 - https://cloud.google.com/run/docs/configuring/services/service-identity
 - https://googleapis.github.io/python-genai/
+- https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash
+- https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations
 - https://cloud.google.com/docs/authentication/provide-credentials-adc

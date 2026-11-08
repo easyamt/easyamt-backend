@@ -50,9 +50,9 @@ spec:
             - name: GOOGLE_CLOUD_PROJECT
               value: PROJECT_ID
             - name: GOOGLE_CLOUD_LOCATION
-              value: europe-west3
+              value: eu
             - name: GEMINI_MODEL
-              value: YOUR_VERIFIED_MODEL_ID
+              value: gemini-3.8-flash
             - name: SUPABASE_URL
               value: https://YOUR_PROJECT_REF.supabase.co
             - name: DATABASE_URL

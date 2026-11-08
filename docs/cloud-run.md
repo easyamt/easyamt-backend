@@ -14,7 +14,7 @@ The deployer needs permission to deploy the image and `roles/iam.serviceAccountU
 
 Use `.env.example` locally. On Cloud Run set `APP_ENV=production`, the exact Vercel origin in `CORS_ORIGINS`, `SUPABASE_URL`, the Vertex switch, project, location and verified model.
 
-Cloud Run hosting uses `europe-west3`. Verify model availability in that EU inference location separately; no implicit global fallback is allowed. A different inference region needs an explicit decision. Set the runtime account on the service; putting an email in `.env` does not attach an identity.
+Cloud Run hosting uses `europe-west3`; Vertex inference uses `GOOGLE_CLOUD_LOCATION=eu` with `GEMINI_MODEL=gemini-3.8-flash`. The model is offered at global/us/eu endpoints, not at europe-west3. The SDK routes eu to `https://aiplatform.eu.rep.googleapis.com`. The backend remains in Frankfurt; inference uses the European Union multi-region. No implicit global fallback is allowed. Set the runtime account on the service; putting an email in `.env` does not attach an identity.
 
 Create `easyamt-database-url` and `easyamt-supabase-service-role-key` in Secret Manager. Grant `roles/secretmanager.secretAccessor` to the runtime account on those individual secrets only. The template pins secret version `1`; replace it deliberately if needed. Database access retains the existing Supabase session pooler with TLS.
 
@@ -52,7 +52,7 @@ The build identity is `easyamt-cloud-build@gen-lang-client-0222987100.iam.gservi
 
 Official builder images are pinned by digest. Tests run inside the newly built Python 3.13 container with test files mounted read-only; no production secrets or ADC credentials are injected into that test container. A test failure prevents the push/deploy steps. The image is tagged with `COMMIT_SHA`, resolved to its digest, and deployed by digest. Cloud Run receives the existing single-instance, always-allocated CPU settings and HTTP probes. CPU/minimum-instance idle costs apply.
 
-The deployment never disables the invoker IAM check or grants public invocation. New services stay private. It updates only hosting/basic Vertex environment settings; Supabase secret references, the verified model and CORS settings must be configured separately and are preserved. The initial scaffold can serve `/health` while `/ready` returns 503 until the database configuration exists.
+The deployment never disables the invoker IAM check or grants public invocation. New services stay private. `_REGION=europe-west3` controls Cloud Run and Artifact Registry; `_VERTEX_LOCATION=eu` independently controls inference. Supabase secret references, the verified model and CORS settings are preserved across image deployments. The initial scaffold can serve `/health` while `/ready` returns 503 until the database configuration exists.
 
 For the initial GitHub connection, the Cloud Build service agent temporarily needs Secret Manager Admin to create its OAuth secret. After installation reaches `COMPLETE`, restrict it to Secret Accessor on that connection's specific secret and remove the temporary project-wide Admin grant. Never read or copy the OAuth token into source code. GitHub authorization/application installation must be completed by an authorized user and can require organization approval.
 

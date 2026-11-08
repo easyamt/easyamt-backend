@@ -112,6 +112,8 @@ See [Cloud Run deployment](docs/cloud-run.md) and the [deployment template](depl
 
 Automatic releases use [cloudbuild.yaml](cloudbuild.yaml): a push to `main` triggers Cloud Build, container tests, image publication and private Cloud Run deployment. The build account `easyamt-cloud-build` is separate from the runtime account `easyamt-backend`. See the deployment guide for the regional GitHub connection/trigger and required IAM permissions. Runtime secrets/model/CORS are configured separately and preserved across releases.
 
+Cloud Run and Artifact Registry use `europe-west3`. Gemini 3.8 Flash inference uses `GOOGLE_CLOUD_LOCATION=eu` (the EU multi-region endpoint). Cloud Build configures these independently through `_REGION` and `_VERTEX_LOCATION`; it does not move the backend or fall back to global.
+
 - [Architecture](docs/architecture.md)
 - [SAD v1.3 LaTeX source](docs/sad/main.tex)
 - [SAD v1.3 PDF](output/pdf/EasyAmt_SAD_v1.3_Cloud_Run.pdf)

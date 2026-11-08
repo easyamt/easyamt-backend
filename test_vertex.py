@@ -6,8 +6,9 @@ def main() -> None:
     settings = Settings()
     if not all((settings.google_cloud_project, settings.google_cloud_location, settings.gemini_model)):
         raise SystemExit("Set GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION and GEMINI_MODEL first.")
-    if not settings.google_cloud_location.startswith("europe-"):
-        raise SystemExit("Configure a verified EU Vertex location; no global fallback is allowed.")
+    location = settings.google_cloud_location
+    if location != "eu" and not location.startswith("europe-"):
+        raise SystemExit("Configure a verified EU Vertex location (eu or a supported EU region); no global fallback is allowed.")
 
     from google import genai
 
