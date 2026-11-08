@@ -11,6 +11,7 @@ from app.domain.errors import DocumentNotFound, PersistenceUnavailable, Processi
 from app.domain.ports import DocumentStore, LLMProvider, PdfReader
 from app.application.stages.interpret import unified_pages
 from app.application.stages.validate import validate_interpretation
+from app.application.stages.plan import plan_interpretation
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,8 @@ class Pipeline:
             self._stage(user_id, document_id, 'validating', deadline)
             result = validate_interpretation(prepared, result, receipt_date=document.receipt_date, threshold=self.evidence_threshold)
             prepared = unified_pages(prepared, result)
+            self._stage(user_id, document_id, 'planning', deadline)
+            result = plan_interpretation(result)
             self._stage(user_id, document_id, 'persisting', deadline)
             try:
                 with self.store.documents() as repository:

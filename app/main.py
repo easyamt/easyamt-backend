@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.core.settings import Settings
 from app.api.documents import router as documents_router
+from app.api.tasks import router as tasks_router
 from app.api.problems import install_problem_handlers
 from app.infrastructure.auth.supabase import SupabaseTokenVerifier
 from app.application.pipeline import Pipeline
@@ -46,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) if settings.supabase_url else None
     install_problem_handlers(api)
     api.include_router(documents_router)
+    api.include_router(tasks_router)
     api.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()], allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"], expose_headers=["Location", "X-Request-ID"])
     # Cloud Run reserves some paths ending in z at its public frontend.
     @api.get("/health", tags=["health"])

@@ -79,3 +79,31 @@ class EvidenceRow(Base):
     # Unverified candidates have SQL NULL boxes, not the JSON scalar null.
     bounding_boxes: Mapped[list | None] = mapped_column(JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), 'postgresql'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('CURRENT_TIMESTAMP'))
+
+
+class TaskRow(Base):
+    __tablename__ = 'tasks'
+    __table_args__ = {'schema': 'public'}
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    obligation_id: Mapped[UUID | None] = mapped_column(Uuid)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'medium'"))
+    is_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
+    due_date: Mapped[date | None] = mapped_column(Date)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('CURRENT_TIMESTAMP'))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('CURRENT_TIMESTAMP'))
+
+
+class TaskDependencyRow(Base):
+    __tablename__ = 'task_dependencies'
+    __table_args__ = {'schema': 'public'}
+    task_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    depends_on_task_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('CURRENT_TIMESTAMP'))

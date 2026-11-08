@@ -3,7 +3,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 import re
 
 from app.domain.entities import DocumentState, OutputLanguage
@@ -61,6 +61,15 @@ class DocumentOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @computed_field
+    @property
+    def progress(self) -> int:
+        if self.status == 'completed':
+            return 100
+        if self.status == 'failed':
+            return 0
+        return {'inspecting':10,'extracting':25,'interpreting':70,'validating':85,'planning':92,'persisting':97}.get(self.stage,0)
+
 
 class Problem(BaseModel):
     type: Literal["about:blank"] = "about:blank"
@@ -108,14 +117,35 @@ class CandidateObligationOut(BaseModel):
     evidence: list[CandidateEvidenceOut]
 
 
+class TaskUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    status: Literal['todo', 'done']
+
+
+class TaskOut(BaseModel):
+    id: UUID
+    obligation_id: UUID | None
+    title: str
+    description: str | None
+    priority: Literal['high', 'medium', 'low']
+    due_date: date | None
+    position: int
+    status: Literal['todo', 'done']
+    completed_at: datetime | None
+    depends_on: list[UUID]
+    blocked_by: list[UUID]
+    blocked: bool
+
+
 class DocumentAnalysisOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     document: DocumentOut
     obligations: list[CandidateObligationOut]
     interpretation_verified: Literal[False] = False
+    tasks: list[TaskOut] = Field(default_factory=list)
 
 
 class DocumentDetailOut(DocumentOut):
     obligations: list[CandidateObligationOut]
     interpretation_verified: Literal[False] = False
-    tasks: list[Any] = Field(default_factory=list, description='Task planning belongs to phase four.')
+    tasks: list[TaskOut] = Field(default_factory=list)

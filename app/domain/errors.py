@@ -36,3 +36,7 @@ class DocumentNotReady(Exception):
 
 class InvalidAnchors(Exception):
     pass
+
+
+class TaskConflict(ProcessingError):
+    pass
