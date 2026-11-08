@@ -19,7 +19,7 @@ MIGRATIONS = sorted((ROOT / 'migrations').glob('[0-9][0-9][0-9]_*.sql'))
 
 
 def apply_migrations(engine):
-    assert len(MIGRATIONS) == 3, 'Mount/provide the three baseline SQL files when running PostgreSQL tests.'
+    assert len(MIGRATIONS) == 4, 'Mount/provide baseline SQL and the chat counter migration.'
     with engine.connect().execution_options(isolation_level='AUTOCOMMIT') as connection:
         for path in MIGRATIONS:
             connection.exec_driver_sql(path.read_text(encoding='utf-8'))
@@ -125,7 +125,7 @@ def test_baseline_can_be_reapplied_without_data_loss(pg_engine):
         apply_migrations(pg_engine)
         with pg_engine.connect() as connection:
             assert connection.execute(text('SELECT output_language FROM documents WHERE id = :d'), {'d': document}).scalar_one() == 'de'
-            assert connection.execute(text("SELECT count(*) FROM pg_policies WHERE schemaname = 'public'")).scalar_one() == 5
+            assert connection.execute(text("SELECT count(*) FROM pg_policies WHERE schemaname = 'public'")).scalar_one() == 6
     finally:
         with pg_engine.begin() as connection:
             connection.execute(text('DELETE FROM auth.users WHERE id = :u'), {'u': user})
@@ -229,7 +229,6 @@ def test_phase_two_partial_persistence_is_rolled_back(postgres_client,token_fact
 
 
 def test_phase_two_failed_or_deleted_documents_cannot_be_resurrected(postgres_client):
-    from app.infrastructure.persistence.repositories import SqlDocumentRepository
     from app.domain.entities import OutputLanguage,PreparedDocument,ProcessingLimits,PageInfo
     client,(alice,bob),connection=postgres_client
     with client.app.state.database.documents() as repo:

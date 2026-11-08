@@ -12,6 +12,14 @@ class Base(DeclarativeBase):
     pass
 
 
+class ChatUsageRow(Base):
+    __tablename__ = 'chat_usage'
+    __table_args__ = {'schema': 'public'}
+    user_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    usage_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class DocumentRow(Base):
     __tablename__ = "documents"
     __table_args__ = {"schema": "public"}

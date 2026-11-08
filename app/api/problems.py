@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from app.domain.errors import AuthenticationUnavailable, DocumentNotFound, PersistenceUnavailable, Unauthorized
 from app.schemas.api import Problem
 from app.domain.errors import DocumentNotReady, InvalidAnchors, UploadRejected
-from app.domain.errors import TaskConflict
+from app.domain.errors import TaskConflict, ChatRejected
 
 
 def install_problem_handlers(api: FastAPI) -> None:
@@ -19,6 +19,14 @@ def install_problem_handlers(api: FastAPI) -> None:
             content=Problem(title=title, status=status, code=code, detail=detail, request_id=request_id).model_dump(),
             headers={"X-Request-ID": request_id, **(headers or {})},
         )
+
+    @api.exception_handler(ChatRejected)
+    async def chat_rejected(request: Request, exc: ChatRejected):
+        detail = {'validation_error': 'The chat request exceeds its configured limits.',
+                  'quota_exceeded': 'The daily chat limit has been reached.',
+                  'llm_unavailable': 'The chat provider is temporarily unavailable.',
+                  'llm_invalid_output': 'The chat provider returned an invalid response.'}[exc.code]
+        return response(exc.status, exc.code, 'Chat request rejected', detail)
 
     @api.exception_handler(Unauthorized)
     async def unauthorized(request: Request, exc: Unauthorized):

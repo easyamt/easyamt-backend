@@ -40,3 +40,9 @@ class InvalidAnchors(Exception):
 
 class TaskConflict(ProcessingError):
     pass
+
+
+class ChatRejected(ProcessingError):
+    def __init__(self, code: str, status: int):
+        self.status = status
+        super().__init__(code)

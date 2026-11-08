@@ -17,6 +17,7 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - Authenticated, memory-only PDF upload and background processing with bounded PyMuPDF extraction/rendering.
 - A single fused Vertex Gemini OCR/interpretation request with structured Pydantic output, bounded retries and one repair allowance.
 - Atomic persistence of candidate obligations/evidence, owner-scoped analysis/status, quotas and stale-job recovery.
+- Stateless authenticated document chat, context-checked citations and an atomic daily counter.
 
 Phases one through four are implemented in this checkout; releasing them still requires the normal reviewed deployment. The JSON metadata endpoint remains unchanged. Multipart upload performs interpretation, evidence matching, deadline resolution and deterministic task planning. Textual matching does not verify an obligation's meaning or legal accuracy. See [phase four](docs/phase-four-backend.md).
 
@@ -96,7 +97,8 @@ Open [API documentation](http://127.0.0.1:8000/docs) to explore and execute the 
 | `DELETE /v1/documents/{document_id}` | Delete an owned record and cascade existing children | `204` empty response |
 | `POST /v1/documents/upload` | Multipart PDF, optional output language/receipt date; schedule candidate analysis | `202` queued metadata and status `Location` |
 | `GET /v1/documents/{document_id}/status` | Owned upload state, safe failure code and stale-job recovery | `200` metadata/status |
-| `GET /v1/documents/{document_id}/analysis` | Owned candidate obligations/evidence; no computed tasks/dates | `200` analysis; `409` until completed |
+| `GET /v1/documents/{document_id}/analysis` | Owned interpretation, obligations, evidence, deadlines and tasks | `200` analysis; `409` until completed |
+| `POST /v1/documents/{document_id}/chat` | Questions about one completed owned document and German administrative duties | `200` reply; conversation never stored |
 
 `SELECT 1` checks database connectivity without reading or changing document data.
 The existing `/healthz` and `/readyz` aliases remain available locally. Use `/health` and `/ready` on Cloud Run because its frontend reserves some paths ending in `z`.
@@ -157,7 +159,17 @@ See [algorithms, API contract, persistence and validation report](docs/phase-thr
 
 See the [phase-four report](docs/phase-four-backend.md) and [PowerShell 5.1 test guide](docs/TESTING.md#l-phase-four-task-planning-and-checklist). The same multimodal model response includes task candidates; no separate planning call was added. Current prompt `phase4-v2` clarifies numeric relative deadlines and unquantified timing. The [live Vertex report](docs/phase-four-vertex-live.md) records four passes and one scanned-PDF failure with v1, its diagnosis, and a successful scan-only follow-up with v2; the remaining PDFs have not been rerun with v2.
 
-## Phase-one authentication and document records
+## Document-grounded chat
+
+`POST /v1/documents/{document_id}/chat` is documented in the [chat implementation and verification guide](docs/document-chat.md), with [request](tests/fixtures/contract/chat-request.json) and [response](tests/fixtures/contract/chat-response.json) fixtures. It accepts `message`, untrusted `history`, `output_language` (`es`/`en`) and optional browser `document_text`. It returns `scope`, `answer`, context-checked citations, `grounded`, `needs_clarification` and up to three followups. The existing Supabase JWT supplies ownership; the document must be completed.
+
+Chat requires the reviewed manual `004_chat_usage.sql` migration after existing `001`–`003`. Only a user/day counter is stored, never conversation content. The 51st admitted request returns 429 by default. Provider failures consume quota. Missing/foreign documents return 404, unfinished documents 409, invalid inputs 422, unavailable inference 503 and invalid model output 502. Safety blocks and out-of-scope questions receive the fixed localized refusal with HTTP 200.
+
+New commented settings in `.env.example`: `DAILY_CHAT_MESSAGES_PER_USER=50`, `CHAT_MAX_MESSAGE_CHARS=1000`, `CHAT_MAX_HISTORY_TURNS=10`, `CHAT_MAX_HISTORY_CHARS_PER_TURN=2000`, `CHAT_MAX_DOCUMENT_TEXT_CHARS=60000`, `CHAT_MAX_CONTEXT_CHARS=100000`. The counter uses `APP_TIMEZONE`. Oversized optional browser text is dropped from the total context first; oversized mandatory context returns 422 rather than silently truncating obligations. URLs outside context and unsupported citations are removed server-side. Context grounding does not prove browser-text authenticity, legal accuracy or semantic support for every sentence.
+
+The new chat feature uses the configured model, EU Vertex location and ADC without sampling parameters, SDK conversations, automatic continuation or tools. No runtime dependencies were added. Development-only `requirements-dev.txt` supplies Ruff and mypy; run `python -m ruff check app tests` and `python -m mypy` after installation. Mypy covers the new chat modules because legacy code had no passing type-check baseline. Current validation: 456 tests passed with disposable PostgreSQL and 100% domain/application line and branch coverage. No live paid chat call or deployment was performed.
+
+## Phase-one authentication and document records (historical contract)
 
 The phase-one behavior below remains compatible; completed document GET responses additionally include phase-four obligations/tasks.
 

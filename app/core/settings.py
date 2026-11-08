@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     daily_analyses_global: int = Field(default=200, ge=1)
     max_concurrent_jobs: int = Field(default=2, ge=1, le=2)
     pipeline_stale_after_seconds: int = Field(default=300, ge=1, le=300)
+    daily_chat_messages_per_user: int = Field(default=50, ge=1, le=10000)
+    chat_max_message_chars: int = Field(default=1000, ge=1, le=10000)
+    chat_max_history_turns: int = Field(default=10, ge=0, le=100)
+    chat_max_history_chars_per_turn: int = Field(default=2000, ge=1, le=10000)
+    chat_max_document_text_chars: int = Field(default=60000, ge=1, le=200000)
+    chat_max_context_chars: int = Field(default=100000, ge=1024, le=500000)
 
     @field_validator('app_timezone')
     @classmethod

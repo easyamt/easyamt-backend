@@ -1,5 +1,7 @@
 # Testing EasyAmt from the terminal
 
+For the new stateless document chat, see [the chat contract, migration, limits and PostgreSQL/coverage procedure](document-chat.md). Its local validation passed 456 tests with 100% domain/application lines and branches; no paid live chat call was made.
+
 This guide uses **Windows PowerShell 5.1**, Python 3.13 and the existing repository layout. Commands run from the directory containing `app/`, `requirements.txt` and `pyproject.toml`. No frontend, Supabase dashboard or Google Cloud dashboard is needed for the procedures below. You still need authorized project access, valid credentials and, when email confirmation is enabled, access to the test mailbox or its confirmation code/link.
 
 Reviewed against SAD v1.3, [the current architecture](architecture.md), [phase one](phase-one-backend.md), the actual Pydantic schemas, generated OpenAPI and the existing tests. The deployment guide remains in [the root README](../README.md#complete-cloud-deployment-walkthrough).

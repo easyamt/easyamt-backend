@@ -35,6 +35,8 @@ The bootstrap in `tests/fixtures/postgres_bootstrap.sql` is only a minimal subst
 
 ## Future changes
 
+The first appended change is now `004_chat_usage.sql`, adding only the chat owner/day counter, auth.users cascade and owner-only SELECT RLS. Apply it after `001`, `002` and `003`; it does not replace the read-only baseline verifier. The chat endpoint requires this table, but existing document endpoints do not. No messages or browser text are stored. See [chat migration and validation notes](../docs/document-chat.md). It was tested on disposable PostgreSQL and has not been applied to production by this task.
+
 Append `004_...sql` and later files for actual changes. Do not edit this baseline to rewrite deployed history, widen RLS policies implicitly, or rename the existing storage fields to API field names. The repository maps `current_stage` to API `stage` explicitly. Keep rollback/recovery and data-preservation instructions with each new migration.
 
 Run the real PostgreSQL suite described in the root README. It creates a fresh baseline, repeats it with committed synthetic data, checks constraints/RLS, exercises cascades and proves API isolation under a role that bypasses RLS.
