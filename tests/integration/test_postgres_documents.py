@@ -147,3 +147,89 @@ def test_baseline_rejects_cross_owner_children(postgres_client):
     document = connection.execute(text("INSERT INTO documents(user_id,file_sha256,output_language) VALUES (:u,:hash,'en') RETURNING id"), {'u': alice, 'hash': 'a' * 64}).scalar_one()
     with pytest.raises(IntegrityError), connection.begin_nested():
         connection.execute(text("INSERT INTO obligations(document_id,user_id,local_key,title) VALUES (:d,:u,'o1','Synthetic')"), {'d': document, 'u': bob})
+
+
+@pytest.mark.parametrize('number',range(1,6))
+def test_phase_two_upload_persists_candidates_without_tasks(postgres_client,token_factory,number):
+    import sys
+    from types import SimpleNamespace
+    from app.schemas.llm_output import InterpretationOutput
+    sys.path.insert(0,str(ROOT/'tests/fixtures'))
+    from phase2_expected import FILES,expected,assert_semantics
+    client,(alice,bob),connection=postgres_client
+    pipeline=client.app.state.pipeline
+    pipeline.store=client.app.state.database
+    def interpretation(prepared,language,**kwargs):
+        result=InterpretationOutput.model_validate(expected(number),context={'page_count':len(prepared.pages),
+            'visual_pages':[p.info.number for p in prepared.pages if p.info.needs_visual]}).to_domain()
+        assert_semantics(number,result)
+        return result
+    pipeline.provider=SimpleNamespace(interpret=interpretation)
+    token=token_factory(alice)
+    data=(ROOT/'tests/test_documents'/FILES[number-1]).read_bytes()
+    response=client.post('/v1/documents/upload',headers=auth(token),files={'file':('synthetic.pdf',data,'application/pdf')})
+    assert response.status_code==202,response.text
+    document_id=response.json()['id'];path='/v1/documents/'+document_id
+    status=client.get(path+'/status',headers=auth(token)).json()
+    assert status['status']=='completed',status
+    body=client.get(path+'/analysis',headers=auth(token)).json()
+    assert body['document']['id']==document_id and body['interpretation_verified'] is False
+    assert len(body['obligations'])==len(expected(number)['obligations'])
+    rows=connection.execute(text('SELECT user_id,verification,due_date,confidence FROM obligations WHERE document_id=:d'),{'d':document_id}).mappings().all()
+    assert rows and all(r['user_id']==alice and r['verification']=='unverified' and r['due_date'] is None and r['confidence'] is None for r in rows)
+    assert connection.execute(text("SELECT count(*) FROM evidence WHERE document_id=:d AND verification_status='unverified' AND bounding_boxes IS NULL AND match_score IS NULL"),{'d':document_id}).scalar_one()>=1
+    assert connection.execute(text('SELECT count(*) FROM tasks WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
+    assert connection.execute(text('SELECT count(*) FROM task_dependencies WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
+    for endpoint in (path,path+'/status',path+'/analysis'):
+        assert client.get(endpoint,headers=auth(token_factory(bob))).status_code==404
+    assert client.delete(path,headers=auth(token)).status_code==204
+    assert connection.execute(text('SELECT count(*) FROM obligations WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
+    assert connection.execute(text('SELECT count(*) FROM evidence WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
+
+
+def test_phase_two_partial_persistence_is_rolled_back(postgres_client,token_factory):
+    import sys
+    from types import SimpleNamespace
+    from sqlalchemy import event
+    from app.infrastructure.persistence.models import EvidenceRow
+    from app.schemas.llm_output import InterpretationOutput
+    sys.path.insert(0,str(ROOT/'tests/fixtures'))
+    from phase2_expected import FILES,expected
+    client,(alice,_),connection=postgres_client
+    pipeline=client.app.state.pipeline;pipeline.store=client.app.state.database
+    pipeline.provider=SimpleNamespace(interpret=lambda *a,**k:InterpretationOutput.model_validate(expected(1)).to_domain())
+    attempted=[]
+    def reject_evidence(*args):
+        from sqlalchemy.exc import IntegrityError
+        attempted.append(True)
+        raise IntegrityError('secret SQL',{},Exception('private document'))
+    event.listen(EvidenceRow,'before_insert',reject_evidence)
+    try:
+        response=client.post('/v1/documents/upload',headers=auth(token_factory(alice)),
+            files={'file':('synthetic.pdf',(ROOT/'tests/test_documents'/FILES[0]).read_bytes(),'application/pdf')})
+    finally:event.remove(EvidenceRow,'before_insert',reject_evidence)
+    assert response.status_code==202
+    assert attempted  # Prove rollback was tested at the intended child-insert boundary.
+    document_id=response.json()['id']
+    row=connection.execute(text('SELECT status,error_code,summary FROM documents WHERE id=:d'),{'d':document_id}).mappings().one()
+    assert row['status']=='failed' and row['error_code']=='persist_failed' and row['summary'] is None
+    for table in ('obligations','evidence'):
+        assert connection.execute(text(f'SELECT count(*) FROM {table} WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
+
+
+def test_phase_two_failed_or_deleted_documents_cannot_be_resurrected(postgres_client):
+    from app.infrastructure.persistence.repositories import SqlDocumentRepository
+    from app.domain.entities import OutputLanguage,PreparedDocument,ProcessingLimits,PageInfo
+    client,(alice,bob),connection=postgres_client
+    with client.app.state.database.documents() as repo:
+        document=repo.create_upload(alice,file_sha256='a'*64,output_language=OutputLanguage.ENGLISH,receipt_date=None,
+            pages=(PageInfo(1,100,100,100,0,False,'digital'),),limits=ProcessingLimits())
+        assert repo.claim(bob,document.id) is False
+        assert repo.claim(alice,document.id) is True
+        assert repo.claim(alice,document.id) is False
+        repo.fail(alice,document.id,'analysis_timeout')
+        assert repo.set_stage(alice,document.id,'persisting') is False
+        assert repo.complete(alice,document.id,PreparedDocument(()),None) is False
+        assert repo.delete(alice,document.id)
+        assert repo.claim(alice,document.id) is False
+        assert repo.complete(alice,document.id,PreparedDocument(()),None) is False

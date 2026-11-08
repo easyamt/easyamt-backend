@@ -14,8 +14,11 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - Authenticated document-record creation, listing, retrieval and deletion with explicit ownership checks.
 - Catalog-derived manual SQL baselines and read-only schema compatibility verification.
 - Authentication, CRUD, isolation, migration and infrastructure tests; domain/application branch-coverage gate.
+- Authenticated, memory-only PDF upload and background processing with bounded PyMuPDF extraction/rendering.
+- A single fused Vertex Gemini OCR/interpretation request with structured Pydantic output, bounded retries and one repair allowance.
+- Atomic persistence of candidate obligations/evidence, owner-scoped analysis/status, quotas and stale-job recovery.
 
-The phase-one implementation is in this checkout; releasing it still requires the normal reviewed deployment. See [phase-one endpoints and decisions](docs/phase-one-backend.md). Creating a record does not upload a PDF or schedule analysis.
+Phases one and two are implemented in this checkout; releasing them still requires the normal reviewed deployment. The JSON metadata endpoint remains unchanged. Use the separate multipart upload for processing; its candidate results are not legally or deterministically verified. See [phase two](docs/phase-two-backend.md).
 
 ## Project structure
 
@@ -91,6 +94,9 @@ Open [API documentation](http://127.0.0.1:8000/docs) to explore and execute the 
 | `GET /v1/documents` | List the current user's records, with `limit`/`offset` | `200` array |
 | `GET /v1/documents/{document_id}` | Read an owned record | `200` document; absent/foreign IDs return `404` |
 | `DELETE /v1/documents/{document_id}` | Delete an owned record and cascade existing children | `204` empty response |
+| `POST /v1/documents/upload` | Multipart PDF, optional output language/receipt date; schedule candidate analysis | `202` queued metadata and status `Location` |
+| `GET /v1/documents/{document_id}/status` | Owned upload state, safe failure code and stale-job recovery | `200` metadata/status |
+| `GET /v1/documents/{document_id}/analysis` | Owned candidate obligations/evidence; no computed tasks/dates | `200` analysis; `409` until completed |
 
 `SELECT 1` checks database connectivity without reading or changing document data.
 The existing `/healthz` and `/readyz` aliases remain available locally. Use `/health` and `/ready` on Cloud Run because its frontend reserves some paths ending in `z`.
@@ -117,13 +123,21 @@ In a second terminal, run the automated suite:
 if ($LASTEXITCODE -ne 0) { throw 'pytest failed.' }
 ```
 
-The default suite uses synthetic signing keys, mocked JWKS transport and isolated SQL adapters; it never calls paid Vertex inference or writes to Supabase. Nine real PostgreSQL tests require an explicit disposable `INTEGRATION_DATABASE_URL`; the guide supplies Docker setup, cleanup and the 100% domain/application coverage command.
+The default suite uses synthetic signing keys, mocked JWKS/Vertex transport and isolated SQL adapters; it never calls paid Vertex inference or writes to Supabase. PostgreSQL tests require an explicit disposable `INTEGRATION_DATABASE_URL`; the guide supplies Docker setup, cleanup and the 100% domain/application coverage command. Billable tests have a separate `live` marker and explicit opt-in gate.
 
 You can sign up/confirm/sign in through Supabase Auth's REST API from PowerShell, then use the resulting user JWT to test document CRUD, SQL persistence and two-user isolation without a frontend. Private Cloud Run testing uses an authenticated local proxy; no public access change is required.
 
-Five verified fixtures live in [`tests/test_documents/`](tests/test_documents/): digital selectable text, scan-only OCR, a mixed digital/scanned annex, tables with dates/dependencies, and ambiguity/contradictions/prompt injection. Today they support hashing and metadata CRUD; PDF upload, OCR and interpretation are still pending.
+Five verified fixtures live in [`tests/test_documents/`](tests/test_documents/): digital selectable text, scan-only OCR, a mixed digital/scanned annex, tables with dates/dependencies, and ambiguity/contradictions/prompt injection. Automated tests now exercise extraction/rendering, upload and atomic candidate persistence with mocked interpretations. Real Gemini quality tests remain explicitly billable and have not been run for this implementation. Evidence verification, date resolution and task/DAG planning remain phase-three work.
 
 See **[the complete terminal testing guide](docs/TESTING.md)** for reproducible Windows PowerShell 5.1 commands, Linux/macOS notes, safe token handling, automated/container tests and bounded cleanup.
+
+## Phase-two PDF processing
+
+Keep the existing JWT/Supabase configuration. `POST /v1/documents/upload` accepts multipart `file`, optional `output_language` (`en/de/es`) and optional `receipt_date`. It validates the actual PDF, computes its hash, returns 202 and processes in a background task. Poll `/v1/documents/{id}/status`, then fetch `/v1/documents/{id}/analysis` when completed. **Completed means candidate interpretation persisted**, not evidence/legal verification.
+
+Digital pages are extracted locally. Scanned/mixed pages are rendered and sent with page-labelled digital text in one structured Vertex call for joint OCR/interpretation. Results persist to existing documents/obligations/evidence; quotes stay unverified, boxes/scores/due dates stay null, and no tasks/dependencies are created. No original PDF or full-page transcription is stored. Upload size, pages, native render/text budgets, job concurrency, daily counts and request deadlines are bounded.
+
+See [implementation, decisions and known limitations](docs/phase-two-backend.md) and [PowerShell 5.1 multipart/live-test examples](docs/TESTING.md#j-phase-two-upload-and-candidate-analysis). ADC and the verified `eu`/`gemini-3.8-flash` configuration are unchanged; no new Google credentials or infrastructure are required.
 
 ## Phase-one authentication and document records
 
@@ -175,7 +189,7 @@ Supabase Auth provides application user identities.
 Cloud Run IAM independently controls who may invoke the backend service.
 ```
 
-Deployment, database readiness and a synthetic Gemini call have been verified. Phase-one source now implements application JWT verification and owner-scoped document records; those changes still need the normal release process. The PDF/OCR/analysis pipeline and quota enforcement remain pending. The deployed backend remains private; a browser application on Vercel cannot call it directly using only a Supabase JWT.
+Deployment, database readiness and an earlier synthetic Gemini connectivity call have been verified. Source now includes JWT/document CRUD and phase-two PDF candidate processing with upload quotas; those changes still need the normal release process. Deterministic evidence/date/task logic and live PDF model evaluation remain pending. The deployed backend remains private; a browser application on Vercel cannot call it directly using only a Supabase JWT.
 
 Use this sequence:
 
@@ -979,7 +993,7 @@ The remaining access decision is separate from deployment:
 
 1. Release and verify phase one's FastAPI JWT validation with real synthetic user sessions: signature/JWKS, issuer, audience, expiration and verified user identity.
 2. Verify the implemented owner-scoped document CRUD after release. Apply the same ownership control to future job, evidence and task routes; knowing an object ID never grants access.
-3. Implement and test usage quotas and concurrency limits before exposing paid AI endpoints.
+3. Verify the implemented upload quotas, concurrency and timeout controls after release before exposing paid AI endpoints; review abuse through the preserved metadata-only endpoint separately.
 4. Test unauthorized, expired-token and cross-user requests, as well as successful authenticated requests.
 5. Only after those controls exist, deliberately choose public Cloud Run HTTP invocation for the SPA or introduce an authenticated gateway/proxy design. Review and apply that IAM/access change separately.
 
@@ -1088,7 +1102,7 @@ The reference Cloud Run service is private. A Supabase session token does not sa
 
 The backend deployment target is Cloud Run in `europe-west3`; the frontend remains on Vercel. Attach `easyamt-backend@PROJECT_ID.iam.gserviceaccount.com` with `roles/aiplatform.user`. ADC uses that identity automatically; no Google JSON key, external federation or `GOOGLE_APPLICATION_CREDENTIALS` variable is required in production.
 
-See [Cloud Run deployment](docs/cloud-run.md) and the [deployment template](deploy/cloud-run.yaml). The planned MVP background pipeline requires CPU always allocated and one minimum/maximum instance, with idle costs. Public ingress requires a separate decision; JWT/document-record implementation is described in [phase one](docs/phase-one-backend.md), while the PDF/LLM pipeline remains pending.
+See [Cloud Run deployment](docs/cloud-run.md) and the [deployment template](deploy/cloud-run.yaml). The implemented in-process background pipeline requires CPU always allocated and one minimum/maximum instance, with idle costs. Public ingress requires a separate decision; JWT/document-record compatibility is described in [phase one](docs/phase-one-backend.md), and PDF candidate processing in [phase two](docs/phase-two-backend.md).
 
 Automatic releases use [cloudbuild.yaml](cloudbuild.yaml): a push to `main` triggers Cloud Build, container tests, image publication and private Cloud Run deployment. The build account `easyamt-cloud-build` is separate from the runtime account `easyamt-backend`. See the deployment guide for the regional GitHub connection/trigger and required IAM permissions. Runtime secrets/model/CORS are configured separately and preserved across releases.
 

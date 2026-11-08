@@ -1,5 +1,7 @@
 # Phase one: Supabase authentication and document records
 
+Historical phase-one scope below is retained for compatibility. [Phase two](phase-two-backend.md) now adds separate PDF upload/status/analysis routes without replacing the JSON metadata endpoint. Statements about deferred PDF processing describe the original phase-one delivery; current processing/testing behavior is documented in phase two and [TESTING.md](TESTING.md).
+
 Implemented on 2026-11-07 against SAD v1.3's layering, `/v1` routes, manual SQL migrations and owner-scoped repositories. This document records the bounded phase-one contract; the SAD's eventual PDF submission/analysis contract remains deferred. These source changes have not been pushed or deployed by this implementation.
 
 ## Scope and API contract

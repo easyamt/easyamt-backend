@@ -2,10 +2,8 @@
 Source of truth: SAD v1.3 Cloud Run hosting amendment, ADR-017; language preference en, de, es.
 
 ## Current implementation
-This repository is still a scaffold. Settings and the adapter boundary now target Vertex AI.
-No LLM SDK client, inference endpoint or pipeline is implemented yet. Updating .env does not make analysis available.
-The future adapter uses the Google Gen AI SDK in explicit Vertex mode with project and location, ADC, schema-constrained JSON and no sampling overrides.
-Pin and validate the SDK version when implementing that adapter. Do not use the retired Vertex generative SDK modules.
+Phase two implements the Google Gen AI SDK adapter in explicit Vertex mode with project/location/model, ADC, schema-constrained JSON and no sampling overrides. It is invoked by the authenticated PDF upload background pipeline, never startup/health. Digital text and rendered scan/mixed pages use one fused request, with bounded transient retries and one structural repair allowance. See [phase two](phase-two-backend.md) and [explicit testing procedures](TESTING.md#j-phase-two-upload-and-candidate-analysis).
+The SDK is pinned to google-genai==3.0.0; no retired Vertex generative modules are used. Updating .env alone does not deploy this source. Live PDF model-quality checks have not been executed without explicit billable authorization.
 
 ## Google Cloud setup
 1. Select a Google Cloud project linked to the billing account holding your credits.

@@ -2,7 +2,7 @@
 
 The React/TypeScript SPA remains on Vercel. FastAPI runs on Google Cloud Run in `europe-west3`, with Supabase PostgreSQL/Auth and the existing PyMuPDF/Pydantic/NetworkX boundaries unchanged. Gemini is called through Vertex AI. The runtime identity is the attached `easyamt-backend` service account, discovered through ADC; no Google JSON key or external federation is required.
 
-The deployment template and `cloudbuild.yaml` configure container deployment. Phase-one source implements user JWT verification and owner-scoped document CRUD; it still needs the normal reviewed release. The PDF/LLM pipeline remains pending. A successful deployment does not prove inference or application readiness. See [phase-one contract and tests](phase-one-backend.md).
+The deployment template and `cloudbuild.yaml` configure container deployment. Source now implements user JWT/document CRUD and phase-two PDF candidate processing; it still needs the normal reviewed release. Deterministic evidence/date/task processing remains pending. A successful deployment does not prove PDF model quality or application readiness. See [phase one](phase-one-backend.md) and [phase two](phase-two-backend.md).
 
 ## 1. Project and runtime identity
 
@@ -26,7 +26,7 @@ Do not set `GOOGLE_APPLICATION_CREDENTIALS`, Google API keys or external identit
 
 The Dockerfile uses the platform-provided `PORT`, listens on `0.0.0.0` and runs one uvicorn worker. Cloud Run startup/liveness probes use `/health`; Docker `HEALTHCHECK` does not configure Cloud Run probes. `/ready` checks PostgreSQL separately during release verification. Existing `/healthz` and `/readyz` aliases are retained locally; use the new aliases externally because Cloud Run reserves some URL paths ending in `z` and may return its own 404 before reaching FastAPI.
 
-The planned MVP upload will return 202 while an in-process task continues; phase-one JSON metadata creation instead returns 201 without scheduling work. To preserve the later background design, the template uses instance-based billing (CPU throttling disabled), one minimum instance and one maximum instance. This prevents CPU suspension after the response and preserves the planned in-memory job cap. Idle charges apply; free hosting is not promised. External keep-alive pings are unnecessary.
+The phase-two /upload endpoint returns 202 while an in-process task continues; phase-one JSON metadata creation returns 201 without scheduling work. The template uses instance-based billing (CPU throttling disabled), one minimum instance and one maximum instance. This prevents CPU suspension after the response and supports the implemented in-memory job cap. Idle charges apply; free hosting is not promised. External keep-alive pings are unnecessary.
 
 The template starts with one CPU, 1 GiB memory and HTTP concurrency 8 so polling can coexist with work; measure memory against the existing upload/page/job limits. HTTP concurrency is distinct from `MAX_CONCURRENT_JOBS=2`. The 300-second HTTP timeout does not supervise post-response work: the pipeline timeout/watchdog remains required. Restarts and revision replacement can lose PDF bytes and tasks; persisted status and user retry remain the recovery mechanism. Avoid multiple workers/instances and split-revision traffic without revisiting quotas/job coordination. A durable queue remains deferred.
 

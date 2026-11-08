@@ -1,14 +1,18 @@
-"""Authenticated metadata records; analysis/upload endpoints are deferred."""
+"""Compatible metadata CRUD plus authenticated PDF submission and candidate reads."""
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response, status
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, document_transaction
 from app.api.problems import problem_responses
 from app.application.use_cases import DocumentUseCases
 from app.domain.entities import OutputLanguage
 from app.schemas.api import DocumentCreate, DocumentOut
+from app.schemas.api import DocumentAnalysisOut, UploadOptions
+from app.domain.errors import UploadRejected
 
 router = APIRouter(prefix="/v1/documents", tags=["documents"], responses=problem_responses(401, 422, 503))
 
@@ -34,6 +38,49 @@ def list_documents(
 ):
     with document_transaction(request) as repository:
         return _use_cases(request, repository).list_for_user(user.id, limit=limit, offset=offset)
+
+
+@router.post('/upload', response_model=DocumentOut, status_code=202,
+             responses=problem_responses(400, 413, 415, 429),
+             summary='Submit a PDF for candidate interpretation (no legal/evidence verification)',
+             openapi_extra={'requestBody': {'required': True, 'content': {'multipart/form-data': {'schema': {
+                 'type': 'object', 'required': ['file'], 'additionalProperties': False,
+                 'properties': {'file': {'type': 'string', 'format': 'binary'},
+                     'output_language': {'type': 'string', 'enum': ['en', 'de', 'es']},
+                     'receipt_date': {'type': 'string', 'format': 'date'}},
+             }}}}})
+async def upload_document(request: Request, response: Response, background_tasks: BackgroundTasks, user: CurrentUser):
+    maximum = request.app.state.settings.max_upload_bytes
+    # Authenticate before reading multipart. Do not use a disk-spooling UploadFile.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > maximum + 65536:
+            raise UploadRejected('file_too_large', 413)
+        body.extend(chunk)
+    data, fields = request.app.state.parse_upload(request.headers.get('content-type', ''), bytes(body), maximum)
+    del body
+    try:
+        options = UploadOptions.model_validate(fields)
+    except ValidationError:
+        raise UploadRejected('validation_error') from None
+    language = options.output_language or OutputLanguage(request.app.state.settings.default_output_language)
+    pipeline = request.app.state.pipeline
+    document = await run_in_threadpool(pipeline.submit, user.id, data, language, options.receipt_date)
+    background_tasks.add_task(pipeline.run, user.id, document.id, data)
+    response.headers['Location'] = str(request.url_for('document_status', document_id=document.id))
+    return document
+
+
+@router.get('/{document_id}/status', response_model=DocumentOut, responses=problem_responses(404))
+def document_status(document_id: UUID, request: Request, user: CurrentUser):
+    return request.app.state.pipeline.status(user.id, document_id)
+
+
+@router.get('/{document_id}/analysis', response_model=DocumentAnalysisOut, responses=problem_responses(404, 409))
+def document_analysis(document_id: UUID, request: Request, user: CurrentUser):
+    request.app.state.pipeline.status(user.id, document_id)
+    with document_transaction(request) as repository:
+        return repository.analysis(user.id, document_id)
 
 
 @router.get("/{document_id}", response_model=DocumentOut, responses=problem_responses(404))

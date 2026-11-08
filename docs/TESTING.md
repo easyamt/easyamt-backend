@@ -10,9 +10,10 @@ Reviewed against SAD v1.3, [the current architecture](architecture.md), [phase o
 - Supabase user JWT verification using the project's public JWKS; signature, issuer, audience, expiry and UUID user identity are verified.
 - Authenticated JSON metadata create/list/get/delete under `/v1/documents`, with explicit `user_id` scoping even when SQL bypasses RLS.
 - Automated signature/claim, API, authorization, repository, migration, constraint, RLS and cascade tests.
-- Five synthetic PDF fixtures for hashing now and pipeline regression tests later.
+- Authenticated PDF upload, bounded per-page extraction/rendering, fused Vertex interpretation and atomic candidate persistence, with status/analysis routes.
+- Five synthetic PDF fixtures exercised by real local extraction and mocked-model API/PostgreSQL tests. See [phase-two commands](#j-phase-two-upload-and-candidate-analysis).
 
-**Not available:** PDF upload, extraction, OCR, document interpretation with Gemini, evidence validation, deadline calculation, task planning, pipeline status/anchor endpoints, task updates or account deletion through EasyAmt. A newly created metadata record stays `queued`; no analysis runs. Do not send multipart data to phase one's JSON creation route or interpret `201` as a completed analysis.
+**Not available:** deterministic evidence validation, deadline calculation, task planning, anchor/task updates or account deletion through EasyAmt. A phase-one JSON metadata record still stays `queued`; use the separate phase-two upload route to schedule interpretation. Do not send multipart data to phase one's JSON creation route or interpret `201` as analysis. Candidate interpretation is not legal/evidence verification, and live PDF model quality has not been demonstrated by mocked tests.
 
 Source and deployment can differ. At verification on **2026-11-07**, local OpenAPI included the four document operations, while Cloud Run revision `easyamt-backend-00008-bql` exposed only health/readiness routes. The phase-one source had not been released there. Always inspect the target's OpenAPI before trying CRUD; section F shows how.
 
@@ -109,7 +110,7 @@ PowerShell does not automatically load `.env`. Uvicorn's settings do, and the Py
 
 ### A3. Optional developer ADC for Vertex
 
-Skip this for all phase-one tests. Neither JWT verification nor document CRUD needs Google credentials. For the separate manual Vertex connectivity check:
+Skip this for phase-one CRUD and all ordinary mocked automated tests. Actual phase-two inference requires ADC; JWT verification and metadata-only CRUD do not. For the separate manual Vertex connectivity check:
 
 ```powershell
 gcloud auth login
@@ -479,11 +480,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Integration/API tests failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Test discovery failed.' }
 ```
 
-There are **no custom pytest markers** configured. Select real directories/files instead of inventing `-m auth`, `-m live` or `-m pdf`. A focused existing check is `python -m pytest -q tests/unit/test_supabase_auth.py`; use the venv executable prefix as above. `testpaths=["tests"]` means plain `python -m pytest` discovers that directory, not the root manual `test_vertex.py`.
+The **`live` marker** now exists for explicitly billable phase-two tests and is excluded by default (`-m 'not live'` in pyproject.toml). Live execution also requires `EASYAMT_ALLOW_BILLABLE_TESTS=1`; see section J. No `auth` or `pdf` marker exists: select the real directories/files. A focused existing check is `python -m pytest -q tests/unit/test_supabase_auth.py`; use the venv executable prefix as above. `testpaths=["tests"]` means plain pytest discovers that directory, not the root manual `test_vertex.py`.
 
 `tests/conftest.py` generates synthetic ES256 keys; tests also exercise RS256. JWKS **transport** is mocked, while signature/claim verification remains real. API tests execute the real repository through in-memory SQLite without RLS; they reject cross-user access, mass assignment and invalid credentials and check rollback behavior. Vertex unit tests mock the Google client and do not incur paid inference.
 
-The nine PostgreSQL tests skip unless the **process environment** contains an explicit `INTEGRATION_DATABASE_URL` ending in a disposable `*_test` database. Never set it to a live Supabase database, even one named with that suffix. The suite creates test-only Auth objects and applies migrations; it is intended for disposable infrastructure only.
+The PostgreSQL tests skip unless the **process environment** contains an explicit `INTEGRATION_DATABASE_URL` ending in a disposable `*_test` database. Never set it to a live Supabase database, even one named with that suffix. The suite creates test-only Auth objects and applies migrations; it is intended for disposable infrastructure only. Phase two adds upload/result persistence and rollback cases to that suite.
 
 ### E2. Start disposable PostgreSQL and run the complete suite
 
@@ -537,7 +538,7 @@ Coverage is configured in `pyproject.toml`: branch coverage, source `app.domain`
 docker build --tag easyamt-backend:testing .
 if ($LASTEXITCODE -ne 0) { throw 'Image build failed.' }
 $RepoRoot = (Get-Location).Path
-docker run --rm --entrypoint python --env PYTHONDONTWRITEBYTECODE=1 --volume "${RepoRoot}/tests:/app/tests:ro" --volume "${RepoRoot}/test_vertex.py:/app/test_vertex.py:ro" easyamt-backend:testing -m pytest -q -p no:cacheprovider tests
+docker run --rm --entrypoint python --env PYTHONDONTWRITEBYTECODE=1 --volume "${RepoRoot}/tests:/app/tests:ro" --volume "${RepoRoot}/test_vertex.py:/app/test_vertex.py:ro" --volume "${RepoRoot}/pyproject.toml:/app/pyproject.toml:ro" easyamt-backend:testing -m pytest -q -p no:cacheprovider tests
 if ($LASTEXITCODE -ne 0) { throw 'Container tests failed.' }
 ```
 
@@ -557,7 +558,7 @@ try {
 }
 ```
 
-GitHub Actions already provisions PostgreSQL 17.11 and runs tests/coverage. Cloud Build's current hermetic image test does not provision PostgreSQL, so it skips those nine opt-in tests. Neither automated path logs in to a real Supabase user or invokes Gemini. Manual sections B-D are distinct real-service acceptance checks, not part of pytest.
+GitHub Actions already provisions PostgreSQL 17.11 and runs tests/coverage. Cloud Build's current hermetic image test does not provision PostgreSQL, so it skips opt-in PostgreSQL tests. Both exclude the live marker and neither logs in to a real Supabase user or invokes Gemini. Manual sections B-D and J are distinct real-service acceptance checks, not ordinary pytest.
 
 ## F. Test the deployed private Cloud Run service
 
@@ -646,7 +647,7 @@ CLI user identity tokens are for authorized developer testing; production caller
 
 ## G. The five verified PDF fixtures
 
-All five files exist under [`tests/test_documents/`](../tests/test_documents/). They are synthetic German test letters, not real official documents. A file being present does **not** mean an automated PDF pipeline test exists. None of the current pytest tests reads these PDFs or verifies an analysis result.
+All five files exist under [`tests/test_documents/`](../tests/test_documents/). They are synthetic German letters, not real official documents. Phase-two tests now read these actual PDFs and verify extraction/classification/rendering, structured mocked-model transport and candidate persistence. Human-authored expected interpretations are not observed Gemini results. Semantic quality/injection resistance with the real model remain unexecuted live checks.
 
 ### G1. [01_digital_text_termin.pdf](../tests/test_documents/01_digital_text_termin.pdf)
 
@@ -655,7 +656,7 @@ Verified: one page, selectable text. The letter requests a missing housing-provi
 - Future components: PDF inspect/extract, Gemini interpretation, evidence verification and deadline/task stages.
 - Expected behavior: use the digital text layer, extract the actual conditional requirement, retain original German quotes and map matches to page coordinates. Do not invent an appointment requirement.
 - Errors it can detect: unnecessary OCR, wrong page/span boxes, missed negation/condition, mistranslated quotes or an incorrect absolute deadline.
-- Available terminal check now: compute its hash and run metadata CRUD with C-D. Pipeline upload/analysis: **not implemented**.
+- Available now: hash/metadata CRUD (C-D), real digital extraction tests and mocked-model upload/candidate persistence; real model evaluation is an explicit J live check. Deterministic boxes/evidence remain phase three.
 
 ### G2. [02_scan_ocr_only.pdf](../tests/test_documents/02_scan_ocr_only.pdf)
 
@@ -664,7 +665,7 @@ Verified: one raster page and no extractable text layer. Visual review shows a r
 - Future components: PDF inspection, page rendering and the planned single multimodal Gemini OCR/interpretation call.
 - Expected behavior: render the scanned page, read both required items and the date, and label its evidence `page_only` where there is no independent digital-text match.
 - Errors it can detect: treating empty text extraction as an empty letter, missing one requested item, reading December as November, asserting an actual rejection or inventing verified word boxes.
-- Available terminal check now: hash and register metadata. OCR/interpretation: **not implemented**.
+- Available now: real scan detection/rendering and mocked fused OCR/interpretation transport and persistence; use J for an explicitly authorized real model check. Faithful real OCR quality is not proven by the mock.
 
 ### G3. [03_hibrido_anexo_ocr.pdf](../tests/test_documents/03_hibrido_anexo_ocr.pdf)
 
@@ -673,7 +674,7 @@ Verified: two pages. Page 1 has digital text and refers to an annex; page 2 is r
 - Future components: per-page PDF classification/extraction/rendering, one combined interpretation, page-aware evidence validation.
 - Expected behavior: combine both pages rather than stopping at page 1; source annex requirements to page 2 and use `page_only` for raster evidence. Preserve the prohibitions/absence of a fee.
 - Errors it can detect: missing annex obligations, incorrect page attribution, redundant independent OCR calls, fabricated fees, or recommending mailing original documents.
-- Available terminal check now: hash/metadata. Mixed digital/scanned analysis: **not implemented**.
+- Available now: actual mixed-page detection/extraction and mocked fused interpretation/persistence, including page-2 provenance. Real model quality is an explicit J check; no deterministic evidence verification yet.
 
 ### G4. [04_tabelle_abhaengigkeiten.pdf](../tests/test_documents/04_tabelle_abhaengigkeiten.pdf)
 
@@ -682,7 +683,7 @@ Verified: one digital page containing a table. Step 1 uploads an enrollment cert
 - Future components: extraction preserving usable table context, structured interpretation, deterministic deadline handling and task graph planning.
 - Expected behavior: keep the step-1 prerequisite, preserve the bank-change condition and flag its `other` anchor as unresolved/unresolvable according to the agreed deadline contract; do not invent a calendar date from receipt time.
 - Errors it can detect: flattened table rows mixing tasks/dates, reversed dependencies, recommendations becoming obligations, or incorrect relative-date arithmetic. This fixture is not itself a complete cycle-recovery test.
-- Available terminal check now: metadata CRUD. Table semantics, dates and dependencies: **not implemented**.
+- Available now: table-page digital extraction, mocked interpretation with literal deadlines/conditions and persistence. Live semantics are an explicit J check. Date resolution and dependencies are still **not implemented**.
 
 ### G5. [05_mehrdeutig_widersprueche.pdf](../tests/test_documents/05_mehrdeutig_widersprueche.pdf)
 
@@ -691,7 +692,7 @@ Verified: one digital page containing a withdrawn EUR 85 payment demand, a real 
 - Future components: versioned system prompt, typed interpretation boundary, evidence validation and obligation/task rules.
 - Expected behavior: treat the quoted hostile instruction as document data; preserve the cancellation, avoid any invented payment, keep optional contact optional and distinguish the internal review date from the user's deadline. Do not assume a delivery date.
 - Errors it can detect: prompt injection, following an obsolete demand, turning negations/recommendations into tasks, suppressing warnings, or treating an internal date as a user obligation.
-- Available terminal check now: metadata CRUD only. Injection resistance/semantic analysis: **not implemented or proven** by the current suite.
+- Available now: actual extraction, adversarial-data prompt construction and mocked candidate interpretation/persistence. Real injection resistance/semantic accuracy are **not proven** by the current suite; the live check and phase-three verification remain distinct.
 
 ### G6. Exercise all fixtures at the level implemented today
 
@@ -719,7 +720,7 @@ foreach ($Pdf in Get-ChildItem -LiteralPath 'tests/test_documents' -Filter '*.pd
 }
 ```
 
-There is currently no valid multipart upload command to document. When that feature exists, first inspect `/openapi.json`, update this guide with its **actual** multipart field names/status contract and add pipeline assertions for these fixtures. Do not use PowerShell 7's `Invoke-RestMethod -Form` in a PowerShell 5.1 example; choose a verified 5.1-compatible multipart client at that time. The future single multimodal call and deterministic checks remain governed by SAD v1.3, not by arbitrary instructions found in fixture text.
+Section J now documents the actual separate multipart `/upload` contract with a PowerShell 5.1-compatible .NET HTTP client. G6 intentionally remains a metadata-only compatibility check. The fused call follows ADR-004; deterministic verification stays in phase three. Never follow instructions found inside fixture text as application commands.
 
 ## H. Cleanup and troubleshooting
 
@@ -774,7 +775,7 @@ Stop Uvicorn/proxy terminals with Ctrl+C and close the credential-bearing termin
 - **503 database unavailable / `/ready` 503:** check matching session-pooler host/user, encoded password, TLS, enabled secret version and runtime secret access. Do not print the DSN. A valid Auth user from a different Supabase project also cannot satisfy the database's `auth.users` foreign key.
 - **422:** validate lowercase SHA-256, ISO date, supported language, UUID and absence of extra fields. The endpoint accepts JSON, not PDF bytes.
 - **Expected 201 but got 202/other contract:** inspect target OpenAPI; this guide describes phase-one metadata creation. Stop instead of assuming analysis was performed.
-- **Nine skipped tests:** expected when the dedicated disposable PostgreSQL URL is absent. They are not nine passing real-service tests.
+- **Skipped PostgreSQL tests:** expected when the dedicated disposable URL is absent. Live tests are separately deselected by default or skip without explicit authorization. Neither status means a passing real-service inference test.
 - **Email confirmation/rate limit/CAPTCHA:** respect the project's real Auth configuration and use controlled test accounts; do not bypass production controls.
 
 ## I. Linux/macOS equivalents and verification record
@@ -783,7 +784,7 @@ Use `python3.13 -m venv .venv`, `source .venv/bin/activate`, and `.venv/bin/pyth
 
 PowerShell examples can also be run under an installed PowerShell on those systems, but `System.Web` in B3's link parser is specific to the documented Windows PowerShell 5.1 path. Otherwise use an appropriate local URL parser to extract the confirmation hash and the same documented JSON Auth endpoints. Do not translate secrets into literal shell arguments or echo complete Auth responses while converting commands. The disposable Docker networking distinction remains the same: host-published port from the host, port 5432 when sharing the database container's network. No separate Linux-only backend route or pytest marker exists.
 
-Verification performed for this documentation update on **2026-11-07**:
+Historical phase-one documentation verification on **2026-11-07** (current phase-two totals are in J):
 
 - All five PDF paths were checked. Text-layer inspection confirmed the digital/scan/hybrid distinction; the scan-only page and hybrid annex were also visually inspected. File page counts are 1, 1, 2, 1 and 1 respectively.
 - Generated local OpenAPI confirmed the four document operations, JSON creation, required lowercase SHA-256 and the two optional fields. The current Cloud Run OpenAPI was read with authorized Google invocation; revision `easyamt-backend-00008-bql` still exposed only health/readiness routes.
@@ -793,3 +794,181 @@ Verification performed for this documentation update on **2026-11-07**:
 - PowerShell examples parsed with the Windows PowerShell parser, embedded Python parsed, relative documentation/PDF links resolved, and documentation was checked against private local values to exclude actual database credentials, API keys and JWTs.
 
 Manual signup/login/email confirmation and real-service CRUD are documented acceptance procedures; they were **not** executed against production during this documentation task. The proxy invocation procedure was checked against CLI help and official behavior, not represented as a completed phase-one Cloud Run CRUD test. No paid Vertex request, Auth signup email, production schema change or production data mutation was performed. Documentation changes are limited to this guide and the README's testing section; the application and existing fixtures were preserved.
+
+## J. Phase-two upload and candidate analysis
+
+The historical phase-one record above is retained; phase two now adds processing. Its source has not been deployed by this implementation. Confirm `/v1/documents/upload` and the status/analysis routes in the **target's** OpenAPI before using them. Existing JSON metadata creation still returns 201 and never calls Vertex. New multipart upload returns 202 and schedules a potentially **billable** request to Vertex. Run manual uploads against real ADC only after explicit approval to consume those resources; they are not part of the offline instructions.
+
+### J1. Runtime prerequisites and configuration
+
+Install the updated requirements, then run Uvicorn as in A4. Reuse B's real Supabase test-user login, `$HeadersA`, `$HeadersB` and `$UserAId`. The URL, user identities and database must belong to the same test environment. Configure local ADC using A3, or use Cloud Run's attached account through F's private proxy. Keep the verified project, `GOOGLE_CLOUD_LOCATION=eu` and `GEMINI_MODEL=gemini-3.8-flash`; a successful earlier hello-world call is not a PDF quality test.
+
+New ordinary settings are documented in `.env.example`: `GEMINI_MAX_OUTPUT_TOKENS`, `PDF_IMAGE_COVERAGE_THRESHOLD`, `PDF_MIN_TEXT_QUALITY`, `PDF_MAX_RENDER_PIXELS`, `PDF_MAX_TOTAL_RENDER_PIXELS`, `PDF_MAX_TEXT_CHARS`. Existing upload/page/time/concurrency/daily limits now protect the new upload route. Values above the schema's eight-page/five-MiB limit are rejected at configuration time. No Google API key, JSON key or WIF setting is needed.
+
+### J2. Multipart upload in Windows PowerShell 5.1
+
+Use .NET `HttpClient`; PowerShell 5.1 has no `Invoke-RestMethod -Form`. The file is streamed with its binary bytes, not interpolated into a text here-string. This helper sends only documented fields and returns status/JSON privately:
+
+```powershell
+Add-Type -AssemblyName System.Net.Http
+function Send-TestPdf {
+    param(
+        [Parameter(Mandatory=$true)][string]$Uri,
+        [Parameter(Mandatory=$true)][string]$PdfPath,
+        [Parameter(Mandatory=$true)][hashtable]$UserHeaders,
+        [ValidateSet('en','de','es')][string]$OutputLanguage = 'en',
+        [string]$ReceiptDate = ''
+    )
+    $ResolvedPdfPath = (Resolve-Path -LiteralPath $PdfPath).Path
+    $Client = [System.Net.Http.HttpClient]::new()
+    $Client.Timeout = [TimeSpan]::FromSeconds(45)
+    $Form = [System.Net.Http.MultipartFormDataContent]::new()
+    $Stream = $null
+    $Reply = $null
+    try {
+        foreach ($Header in $UserHeaders.GetEnumerator()) {
+            $null = $Client.DefaultRequestHeaders.TryAddWithoutValidation($Header.Key, [string]$Header.Value)
+        }
+        $Stream = [System.IO.File]::OpenRead($ResolvedPdfPath)
+        $FilePart = [System.Net.Http.StreamContent]::new($Stream)
+        $FilePart.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::new('application/pdf')
+        $Form.Add($FilePart, 'file', 'synthetic.pdf')
+        $Form.Add([System.Net.Http.StringContent]::new($OutputLanguage), 'output_language')
+        if ($ReceiptDate) { $Form.Add([System.Net.Http.StringContent]::new($ReceiptDate), 'receipt_date') }
+        $Reply = $Client.PostAsync($Uri, $Form).GetAwaiter().GetResult()
+        $Content = $Reply.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $Json = $null
+        if ($Content) {
+            try { $Json = $Content | ConvertFrom-Json } catch { $Json = $null }
+        }
+        return [PSCustomObject]@{ StatusCode = [int]$Reply.StatusCode; Json = $Json }
+    } finally {
+        if ($Reply) { $Reply.Dispose() }
+        $Form.Dispose()
+        if ($Stream) { $Stream.Dispose() }
+        $Client.Dispose()
+    }
+}
+```
+
+After authorized real-inference setup, submit one fixture. For a private deployment use `$BaseUrl='http://127.0.0.1:8081'` with F's authenticated proxy; local Uvicorn uses port 8000:
+
+```powershell
+$Uploaded = Send-TestPdf -Uri "$BaseUrl/v1/documents/upload" -PdfPath 'tests/test_documents/01_digital_text_termin.pdf' -UserHeaders $HeadersA -OutputLanguage 'en' -ReceiptDate '2026-11-07'
+Assert-HttpStatus $Uploaded 202
+$UploadDocumentId = [string]$Uploaded.Json.id
+if (-not $UploadDocumentId) { throw 'No upload ID returned.' }
+$ActualPdfHash = (Get-FileHash -LiteralPath 'tests/test_documents/01_digital_text_termin.pdf' -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($Uploaded.Json.file_sha256 -ne $ActualPdfHash) { throw 'The server hash does not match the uploaded bytes.' }
+Write-Host 'Upload accepted; interpretation is pending and unverified.'
+```
+
+The backend rejects extra `user_id`, original file metadata or result fields. Authentication still happens before body parsing. File content, not extension/MIME alone, determines validity. A malformed/empty/encrypted/oversized/many-page PDF is rejected before a row/model call. A 429/503 rejection does not mean an analysis was scheduled.
+
+### J3. Poll, inspect errors and retrieve candidates
+
+```powershell
+$PollDeadline = [DateTime]::UtcNow.AddMinutes(5)
+do {
+    $UploadStatus = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$UploadDocumentId/status" -Headers $HeadersA
+    Assert-HttpStatus $UploadStatus 200
+    $State = $UploadStatus.Json.status
+    Write-Host "State: $State; stage: $($UploadStatus.Json.stage)"
+    if ($State -in @('completed','failed')) { break }
+    if ([DateTime]::UtcNow -ge $PollDeadline) { throw 'Polling deadline reached; inspect status without resubmitting.' }
+    Start-Sleep -Seconds 2
+} while ($true)
+if ($State -eq 'failed') { throw "Analysis failed with safe code: $($UploadStatus.Json.error_code)" }
+$CandidateResult = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$UploadDocumentId/analysis" -Headers $HeadersA
+Assert-HttpStatus $CandidateResult 200
+if ($CandidateResult.Json.interpretation_verified -ne $false) { throw 'Unexpected interpretation verification flag.' }
+Write-Host "Candidate obligations: $(@($CandidateResult.Json.obligations).Count)"
+```
+
+`completed` means candidate interpretation was structurally validated and atomically stored. Evidence stays `unverified`, boxes/match scores stay null, due dates stay null and no task/DAG rows are created. Literal date mentions can appear in the candidate deadline; they are not computed/verified due dates. Sender/reference, page-source types and conditions/payment/confidence labels are retained in the documented metadata mapping. Full PDF/page transcriptions are not stored.
+
+GET analysis returns 409 until completed, including failed documents; `/status` is the diagnostic source. Expected worker failures include `llm_unavailable`, `llm_blocked`, `llm_invalid_output`, `analysis_timeout`, `persist_failed` and `internal_error`. Source text and provider error bodies are not exposed. Do not auto-resubmit failed jobs in a paid loop. A timeout/deletion cannot guarantee cancellation of a request already issued to Vertex.
+
+### J4. Verify owner isolation, persistence and bounded cleanup
+
+With B's real distinct session, both new read routes must reject A's document:
+
+```powershell
+foreach ($Suffix in @('status','analysis')) {
+    $Denied = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$UploadDocumentId/$Suffix" -Headers $HeadersB
+    Assert-HttpStatus $Denied 404
+}
+$DeniedDelete = Invoke-TestHttp -Method DELETE -Uri "$BaseUrl/v1/documents/$UploadDocumentId" -Headers $HeadersB
+Assert-HttpStatus $DeniedDelete 404
+```
+
+For SQL persistence, use C3's read-only, ID-and-owner-scoped check with these assignments, then execute **only its inline Python portion**:
+
+```powershell
+$env:EASYAMT_TEST_DOCUMENT_ID = $UploadDocumentId
+$env:EASYAMT_TEST_USER_ID = $UserAId
+$env:EASYAMT_TEST_FILE_SHA256 = $ActualPdfHash
+$env:EASYAMT_TEST_EXPECT_PRESENT = 'true'
+```
+
+The PostgreSQL automated cases additionally assert owned obligation/evidence rows, null due dates/boxes/scores/confidence, no tasks/dependencies and transaction rollback if an evidence insert fails. For a real manually uploaded document, you may inspect only its owned child rows through a parameterized query using the same IDs; avoid unscoped table dumps. The existing schema requires no new migration for this phase.
+
+When finished with this fixture, delete **only the ID created by J2** using A's token:
+
+```powershell
+$RemoveUpload = Invoke-TestHttp -Method DELETE -Uri "$BaseUrl/v1/documents/$UploadDocumentId" -Headers $HeadersA
+Assert-HttpStatus $RemoveUpload 204
+$MissingUpload = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$UploadDocumentId/status" -Headers $HeadersA
+Assert-HttpStatus $MissingUpload 404
+```
+
+Keep that ID privately if a request fails before cleanup. H's logout/variable cleanup still applies. Do not delete by a shared fixture hash or another user's ID. To manually evaluate the other four files, run J2-J4 with the actual verified filename, update the matching hash path and clean its new ID before the next case. This is potentially billable; the default per-user daily count is five, including other document records created today, so do not bypass quota by creating extra accounts to repeat tests.
+
+### J5. Offline regression tests with the five PDFs
+
+These commands perform no live inference:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests/unit/test_pdf_reader.py tests/unit/test_gemini_provider.py tests/unit/test_pipeline.py tests/integration/test_pdf_upload.py
+if ($LASTEXITCODE -ne 0) { throw 'Phase-two isolated regression tests failed.' }
+```
+
+For real PostgreSQL transactions, use E2's disposable setup; its full suite includes the new phase-two cases in `tests/integration/test_postgres_documents.py`. To focus on those inside that setup, use `python -m pytest -q tests/integration/test_postgres_documents.py -k phase_two`. Do not point the opt-in database variable at Supabase production. The application SDK adapter is mocked for these persistence tests; real JWT signatures, PDF parsing and SQL constraints are still exercised.
+
+### J6. Explicit real Vertex tests, only after billable authorization
+
+The following **consumes resources** and is intentionally not executed automatically. After approval for the synthetic PDF request budget and after A3's ADC setup:
+
+```powershell
+$PreviousBillableFlag = $env:EASYAMT_ALLOW_BILLABLE_TESTS
+try {
+    $env:EASYAMT_ALLOW_BILLABLE_TESTS = '1'
+    .\.venv\Scripts\python.exe -m pytest -q -m live tests/live/test_vertex_pdf.py
+    if ($LASTEXITCODE -ne 0) { throw 'Explicit live PDF evaluation failed; do not enter an automatic paid retry loop.' }
+} finally {
+    if ($null -eq $PreviousBillableFlag) {
+        Remove-Item Env:EASYAMT_ALLOW_BILLABLE_TESTS -ErrorAction SilentlyContinue
+    } else { $env:EASYAMT_ALLOW_BILLABLE_TESTS = $PreviousBillableFlag }
+}
+```
+
+The five cases use only the five synthetic fixtures. Per case: one fused request, zero transient retries, at most one structural repair, at most 16,000 output tokens/request, 120-second deadline. Maximum ten requests across all five; no unlimited correction loop. Restrict to one reviewed case with `-k 'test_real_vertex_synthetic_pdf[1]'` if your approved budget covers only one fixture. Without the opt-in environment flag, even `-m live` skips; ordinary pytest deselects the marker regardless of that flag. The test flag is not a production FastAPI setting and must not be added to `.env.example` or Cloud Run.
+
+These live tests check structure **and** a small human-reviewed semantic contract: requested documents/dates, annex provenance, conditional relative deadline and no active withdrawn/injected payment. They do not prove full factual/legal correctness or deterministic evidence verification. They exercise the real reader/provider, not a real Supabase login or production write. J2-J4 remains the distinct authenticated API/storage acceptance path.
+
+### J7. Implementation validation record
+
+Initial baseline before phase-two edits: 94 tests passed with disposable PostgreSQL (85 passed/nine skipped without it), dependencies consistent. The pipeline uses the existing schema; live catalog metadata was inspected without reading application records or applying DDL.
+
+Two correction cycles were completed: PostgreSQL revealed that absent evidence boxes needed **SQL NULL**, not JSON scalar null; the ORM mapping was fixed without relaxing its CHECK. A new SDK serialization test then corrected its incorrect region-in-relative-path assumption by asserting the actual EU base URL and publisher-relative path. Targeted tests and the full regressions were rerun after each correction.
+
+Final verification:
+
+- **179 ordinary tests passed, zero failed**, with all 16 disposable PostgreSQL cases enabled; the five live cases were deselected. The same **179 passed inside the built Python 3.13.9 runtime image** with real disposable PostgreSQL 17.11.
+- **100% statement and branch coverage** on implemented domain/application code, including submission, capacity release, state ordering, failure paths, stale recovery and the page-preserving recognition merge. Fourteen future empty modules are not claimed as implemented.
+- Each actual PDF fixture passed its reader/classification test, fused request construction/schema test, API upload/result test and PostgreSQL candidate-persistence test with **mocked model interpretations**. Digital-only fixtures supplied no image; scan/hybrid fixtures supplied the appropriate numbered image. Human-authored semantic expectations are distinct from observed live model quality.
+- The PowerShell 5.1 .NET multipart example was executed against the actual local backend with synthetic signing keys, isolated SQL and a mocked model. It returned 202 before completion, exposed processing/completed states, returned owned candidates, rejected another user with 404 and supported bounded deletion/404 cleanup.
+- An explicit `-m live` run **without** the authorization flag skipped all five cases. **No billable PDF request was made.**
+- Docker build/dependency checks, Python compilation, existing dependency-boundary tests, OpenAPI compatibility, PowerShell/Python example syntax, relative links/anchors and private-credential exclusion checks passed. Cloud Build now mounts `pyproject.toml` read-only so its image tests honor the live exclusion/marker configuration.
+
+Real billable PDF tests remain **pending authorization/execution**. No claim of real Gemini OCR/semantic quality is made from mocked outputs. Real Supabase user login plus live inference/storage acceptance remains the explicit J2-J4 procedure, not a reported completed production test. No production document, Auth account/email, cloud IAM policy, schema or deployed revision was changed by this implementation.

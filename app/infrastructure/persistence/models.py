@@ -1,9 +1,9 @@
-"""Mapping of the existing documents table. Never create schema at startup."""
+"""Mappings of existing document/candidate tables. Never create schema at startup."""
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, JSON, String, Text, Uuid, text
+from sqlalchemy import Boolean, Date, DateTime, Integer, JSON, Numeric, String, Text, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -35,3 +35,47 @@ class DocumentRow(Base):
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+class ObligationRow(Base):
+    __tablename__ = 'obligations'
+    __table_args__ = {'schema': 'public'}
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    local_key: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    consequence: Mapped[str | None] = mapped_column(Text)
+    required_documents: Mapped[list] = mapped_column(JSON().with_variant(JSONB, 'postgresql'), nullable=False)
+    deadline_type: Mapped[str | None] = mapped_column(String(20))
+    deadline_date: Mapped[date | None] = mapped_column(Date)
+    deadline_amount: Mapped[int | None] = mapped_column(Integer)
+    deadline_unit: Mapped[str | None] = mapped_column(String(20))
+    deadline_anchor: Mapped[str | None] = mapped_column(String(20))
+    deadline_anchor_date: Mapped[date | None] = mapped_column(Date)
+    deadline_anchor_text: Mapped[str | None] = mapped_column(Text)
+    deadline_quote: Mapped[str | None] = mapped_column(Text)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    deadline_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    verification: Mapped[str | None] = mapped_column(String(20))
+    confidence: Mapped[float | None] = mapped_column(Numeric(5,4))
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('CURRENT_TIMESTAMP'))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('CURRENT_TIMESTAMP'))
+
+
+class EvidenceRow(Base):
+    __tablename__ = 'evidence'
+    __table_args__ = {'schema': 'public'}
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    obligation_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    quote: Mapped[str] = mapped_column(Text, nullable=False)
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    verification_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    match_score: Mapped[float | None] = mapped_column(Numeric(5,4))
+    # Unverified candidates have SQL NULL boxes, not the JSON scalar null.
+    bounding_boxes: Mapped[list | None] = mapped_column(JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), 'postgresql'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('CURRENT_TIMESTAMP'))

@@ -21,17 +21,23 @@ class Settings(BaseSettings):
     google_cloud_project: str = ""
     google_cloud_location: str = ""
     gemini_model: str = ""
-    gemini_timeout_seconds: int = 60
-    gemini_max_retries: int = 2
-    max_upload_bytes: int = 5242880
-    max_pages: int = 8
-    min_chars_per_page_digital: int = 50
-    render_dpi: int = 150
+    gemini_timeout_seconds: int = Field(default=60, ge=1, le=120)
+    gemini_max_retries: int = Field(default=2, ge=0, le=3)
+    gemini_max_output_tokens: int = Field(default=16000, ge=256, le=32000)
+    max_upload_bytes: int = Field(default=5242880, ge=1, le=5242880)
+    max_pages: int = Field(default=8, ge=1, le=8)
+    min_chars_per_page_digital: int = Field(default=50, ge=1)
+    render_dpi: int = Field(default=150, ge=72, le=200)
+    pdf_image_coverage_threshold: float = Field(default=0.2, gt=0, le=1)
+    pdf_min_text_quality: float = Field(default=0.85, ge=0, le=1)
+    pdf_max_render_pixels: int = Field(default=4000000, ge=10000, le=8000000)
+    pdf_max_total_render_pixels: int = Field(default=24000000, ge=10000, le=32000000)
+    pdf_max_text_chars: int = Field(default=120000, ge=1000, le=200000)
     evidence_fuzzy_threshold: int = 90
-    daily_analyses_per_user: int = 5
-    daily_analyses_global: int = 200
-    max_concurrent_jobs: int = 2
-    pipeline_stale_after_seconds: int = 300
+    daily_analyses_per_user: int = Field(default=5, ge=1)
+    daily_analyses_global: int = Field(default=200, ge=1)
+    max_concurrent_jobs: int = Field(default=2, ge=1, le=2)
+    pipeline_stale_after_seconds: int = Field(default=300, ge=1, le=300)
 
     @field_validator("supabase_url")
     @classmethod

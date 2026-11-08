@@ -1,12 +1,14 @@
 """Synchronous, explicitly owner-scoped SQL; callers may bypass database RLS."""
-from datetime import date, timezone
+from datetime import date, datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update, func, text
 from sqlalchemy.orm import Session
 
 from app.domain.entities import Document, DocumentState, OutputLanguage
-from app.infrastructure.persistence.models import DocumentRow
+from app.infrastructure.persistence.models import DocumentRow, ObligationRow, EvidenceRow
+from app.domain.entities import Analysis
+from app.domain.errors import DocumentNotFound, DocumentNotReady, UploadRejected
 
 
 def _document(row: DocumentRow) -> Document:
@@ -63,3 +65,124 @@ class SqlDocumentRepository:
             DocumentRow.id == document_id, DocumentRow.user_id == user_id,
         ))
         return result.rowcount == 1
+
+    def create_upload(self, user_id, *, file_sha256, output_language, receipt_date, pages, limits):
+        # Serialize count+insert across PostgreSQL processes without a new quota table.
+        if self.session.bind.dialect.name == 'postgresql':
+            self.session.execute(text('SELECT pg_advisory_xact_lock(1480916271)'))
+        today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        per_user = self.session.scalar(select(func.count()).select_from(DocumentRow).where(DocumentRow.user_id == user_id, DocumentRow.created_at >= today))
+        # This intentional aggregate discloses no other user's records (ADR-015).
+        global_count = self.session.scalar(select(func.count()).select_from(DocumentRow).where(DocumentRow.created_at >= today))
+        if per_user >= limits.per_user_daily or global_count >= limits.global_daily:
+            raise UploadRejected('quota_exceeded', 429)
+        document = self.create(user_id, file_sha256=file_sha256, output_language=output_language, receipt_date=receipt_date)
+        self.session.execute(update(DocumentRow).where(DocumentRow.id == document.id, DocumentRow.user_id == user_id).values(
+            current_stage='inspecting', page_count=len(pages), has_scanned_pages=any(p.needs_visual for p in pages),
+            warnings=[{'code': 'analysis_pending', 'message': 'Candidate interpretation has not completed.'}],
+        ))
+        return self.get(user_id, document.id)
+
+    def claim(self, user_id, document_id):
+        return self.session.execute(update(DocumentRow).where(
+            DocumentRow.id == document_id, DocumentRow.user_id == user_id,
+            DocumentRow.status == 'queued', DocumentRow.current_stage == 'inspecting',
+        ).values(status='processing', updated_at=datetime.now(timezone.utc))).rowcount == 1
+
+    def set_stage(self, user_id, document_id, stage):
+        return self.session.execute(update(DocumentRow).where(
+            DocumentRow.id == document_id, DocumentRow.user_id == user_id, DocumentRow.status == 'processing',
+        ).values(current_stage=stage, updated_at=datetime.now(timezone.utc))).rowcount == 1
+
+    def complete(self, user_id, document_id, prepared, result):
+        row = self.session.scalar(select(DocumentRow).where(
+            DocumentRow.id == document_id, DocumentRow.user_id == user_id,
+            DocumentRow.status == 'processing',
+        ).with_for_update())
+        if row is None:
+            return False
+        # One transaction for candidates + document completion. No task rows are created.
+        for position, obligation in enumerate(result.obligations):
+            deadline = obligation['deadline']
+            candidate = ObligationRow(
+                user_id=user_id, document_id=document_id, local_key=obligation['local_id'],
+                title=obligation['action'], description=obligation['description'],
+                consequence=obligation['consequence'], required_documents=obligation['required_documents'],
+                deadline_type=None if deadline['kind'] == 'none' else deadline['kind'],
+                deadline_date=date.fromisoformat(deadline['date']) if deadline['date'] else None,
+                deadline_amount=deadline['amount'], deadline_unit=deadline['unit'], deadline_anchor=deadline['anchor'],
+                deadline_anchor_text=deadline['anchor_text'], deadline_quote=deadline['quote'],
+                deadline_status='none' if deadline['kind'] == 'none' else 'unresolvable',
+                due_date=None, verification='unverified', confidence=None, sort_order=position,
+            )
+            self.session.add(candidate)
+            self.session.flush()  # Parent exists before composite child FKs.
+            for evidence in obligation['evidence']:
+                self.session.add(EvidenceRow(
+                    document_id=document_id, obligation_id=candidate.id, user_id=user_id,
+                    quote=evidence['quote'], page_number=evidence['page'], verification_status='unverified',
+                    match_score=None, bounding_boxes=None,
+                ))
+        metadata = {
+            'code': 'interpretation_metadata', 'sender_name': result.sender_name, 'reference_number': result.reference_number,
+            'page_sources': [{'page': p.info.number, 'source': p.info.source, 'warnings': list(p.info.warnings)} for p in prepared.pages],
+            'obligation_attributes': [{'local_id': o['local_id'], 'conditions': o['conditions'], 'payment_text': o['payment_text'], 'confidence_label': o['confidence']} for o in result.obligations],
+            'recognition_uncertainties': [{'page': p['page'], 'uncertainties': p['uncertainties']} for p in result.page_texts],
+        }
+        row.document_type, row.detected_language = result.document_type, result.detected_language
+        row.letter_date, row.summary = result.letter_date, result.summary
+        row.warnings = [
+            {'code': 'unverified_analysis', 'message': 'Model interpretation only; evidence, deadlines and legal accuracy are not verified.'},
+            {'code': 'deadline_resolution_pending', 'message': 'No due dates have been computed.'},
+            metadata, *result.uncertainties,
+        ]
+        row.status, row.current_stage, row.error_code = 'completed', None, None
+        row.analyzed_at = row.updated_at = datetime.now(timezone.utc)
+        self.session.flush()
+        return True
+
+    def fail(self, user_id, document_id, code):
+        self.session.execute(update(DocumentRow).where(
+            DocumentRow.id == document_id, DocumentRow.user_id == user_id,
+            DocumentRow.status.in_(('queued', 'processing')),
+        ).values(status='failed', current_stage=None, error_code=code, updated_at=datetime.now(timezone.utc)))
+
+    def expire_stale(self, user_id, document_id, before):
+        self.session.execute(update(DocumentRow).where(
+            DocumentRow.id == document_id, DocumentRow.user_id == user_id,
+            DocumentRow.status.in_(('queued', 'processing')), DocumentRow.current_stage.is_not(None),
+            DocumentRow.updated_at < before,
+        ).values(status='failed', current_stage=None, error_code='analysis_timeout', updated_at=datetime.now(timezone.utc)))
+
+    def analysis(self, user_id, document_id):
+        document = self.get(user_id, document_id)
+        if document is None:
+            raise DocumentNotFound
+        if document.status != DocumentState.COMPLETED:
+            raise DocumentNotReady
+        rows = self.session.scalars(select(ObligationRow).where(
+            ObligationRow.document_id == document_id, ObligationRow.user_id == user_id,
+        ).order_by(ObligationRow.sort_order, ObligationRow.id)).all()
+        metadata = next((w for w in document.warnings if isinstance(w, dict) and w.get('code') == 'interpretation_metadata'), {})
+        attributes = {o['local_id']: o for o in metadata.get('obligation_attributes', [])}
+        items = []
+        for row in rows:
+            evidence = self.session.scalars(select(EvidenceRow).where(
+                EvidenceRow.user_id == user_id, EvidenceRow.document_id == document_id,
+                EvidenceRow.obligation_id == row.id,
+            ).order_by(EvidenceRow.page_number, EvidenceRow.id)).all()
+            items.append({
+                'id': row.id, 'local_id': row.local_key, 'action': row.title, 'description': row.description,
+                'required_documents': row.required_documents, 'consequence': row.consequence,
+                'conditions': attributes.get(row.local_key, {}).get('conditions'),
+                'payment_text': attributes.get(row.local_key, {}).get('payment_text'),
+                'confidence_label': attributes.get(row.local_key, {}).get('confidence_label'),
+                'deadline': {'kind': row.deadline_type or 'none', 'date': row.deadline_date,
+                    'amount': row.deadline_amount, 'unit': row.deadline_unit, 'anchor': row.deadline_anchor,
+                    'anchor_text': row.deadline_anchor_text, 'quote': row.deadline_quote,
+                    'status': row.deadline_status, 'due_date': row.due_date},
+                'verification': row.verification,
+                'evidence': [{'id': e.id, 'page': e.page_number, 'quote': e.quote, 'verification': e.verification_status,
+                              'match_score': e.match_score, 'boxes': e.bounding_boxes} for e in evidence],
+            })
+        return Analysis(document, tuple(items))

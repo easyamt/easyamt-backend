@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app.domain.errors import AuthenticationUnavailable, DocumentNotFound, PersistenceUnavailable, Unauthorized
 from app.schemas.api import Problem
+from app.domain.errors import DocumentNotReady, UploadRejected
 
 
 def install_problem_handlers(api: FastAPI) -> None:
@@ -37,6 +38,25 @@ def install_problem_handlers(api: FastAPI) -> None:
     @api.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
         return response(422, "validation_error", "Invalid request", "The request does not match the documented schema.")
+
+    @api.exception_handler(UploadRejected)
+    async def upload_rejected(request: Request, exc: UploadRejected):
+        messages = {
+            'invalid_file': 'Provide a valid, readable PDF using the documented multipart contract.',
+            'file_too_large': 'The PDF exceeds the configured size limit.',
+            'too_many_pages': 'The PDF exceeds the configured page limit.',
+            'encrypted_pdf': 'Encrypted or password-protected PDFs are not supported.',
+            'document_too_complex': 'The PDF exceeds safe text or rendering limits.',
+            'validation_error': 'The multipart request does not match the documented schema.',
+            'service_busy': 'The analysis capacity is currently full.',
+            'quota_exceeded': 'The configured daily analysis limit has been reached.',
+        }
+        return response(exc.status, exc.code, 'Upload rejected', messages[exc.code],
+                        {'Retry-After': '5'} if exc.status == 503 else None)
+
+    @api.exception_handler(DocumentNotReady)
+    async def not_ready(request: Request, exc: DocumentNotReady):
+        return response(409, 'document_not_ready', 'Analysis not ready', 'Check the document status before requesting its candidate interpretation.')
 
 
 def problem_responses(*statuses: int) -> dict:
