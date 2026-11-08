@@ -117,7 +117,8 @@ def test_unspecified_feedback_is_not_a_safety_block(digital):
     assert provider(fake).interpret(digital,OutputLanguage.ENGLISH,deadline=time.monotonic()+60)
 
 
-@pytest.mark.parametrize('mutation', ['page','duplicates','relative','absolute','none','extra','confidence','required_length'])
+@pytest.mark.parametrize('mutation', ['page','duplicates','relative','absolute','none','extra','confidence','required_length',
+                                    'action_length','evidence_length','relative_amount','obligation_count'])
 def test_response_schema_rejects_invalid_output(mutation):
     value=expected(1)
     if mutation=='page': value['obligations'][0]['evidence'][0]['page']=3
@@ -127,7 +128,12 @@ def test_response_schema_rejects_invalid_output(mutation):
     elif mutation=='none':value['obligations'][0]['deadline']['kind']='none'
     elif mutation=='extra':value['obligations'][0]['verification']='verified'
     elif mutation=='confidence':value['obligations'][0]['confidence']=0.99
-    else:value['obligations'][0]['required_documents']=['x'*501]
+    elif mutation=='required_length':value['obligations'][0]['required_documents']=['x'*501]
+    elif mutation=='action_length':value['obligations'][0]['action']='x'*501
+    elif mutation=='evidence_length':value['obligations'][0]['evidence'][0]['quote']='short'
+    elif mutation=='relative_amount':value['obligations'][0]['deadline']=expected(4)['obligations'][2]['deadline'] | {'amount':10001}
+    else:
+        value['obligations']=[dict(value['obligations'][0],local_id=f'o{i}') for i in range(1,22)]
     with pytest.raises(ValueError):
         InterpretationOutput.model_validate(value,context={'page_count':1,'visual_pages':[]})
 
@@ -172,5 +178,19 @@ def test_real_sdk_serializes_vertex_json_schema_without_network(digital,monkeypa
     assert_semantics(1,result)
     assert len(calls)==1 and calls[0][1]=='publishers/google/models/test-model:generateContent'
     assert calls[0][2]['generationConfig']['responseJsonSchema']
+    schema=calls[0][2]['generationConfig']['responseJsonSchema']
+    assert schema['additionalProperties'] is False
+    assert set(schema['required'])==set(InterpretationOutput.model_fields)
+    assert schema['properties']['obligations']=={'items':{'$ref':'#/$defs/ObligationCandidate'},'type':'array'}
+    obligation=schema['$defs']['ObligationCandidate']
+    assert obligation['additionalProperties'] is False
+    assert obligation['properties']['confidence']['anyOf'][0]['enum']==['high','medium','low']
+    assert obligation['properties']['deadline']=={'$ref':'#/$defs/DeadlineMention'}
+    assert schema['$defs']['DeadlineMention']['properties']['date']=={'anyOf':[{'type':'string'},{'type':'null'}]}
+    assert schema['$defs']['DeadlineMention']['properties']['amount']=={'anyOf':[{'type':'integer'},{'type':'null'}]}
+    # The generation projection must leave the strict local validator intact.
+    strict=InterpretationOutput.model_json_schema()
+    assert strict['properties']['obligations']['maxItems']==20
+    assert strict['$defs']['ObligationCandidate']['properties']['action']['maxLength']==500
     assert calls[0][2]['generationConfig']['responseMimeType']=='application/json'
     assert 'systemInstruction' in calls[0][2]

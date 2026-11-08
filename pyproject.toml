@@ -2,11 +2,7 @@
 name = "easyamt-backend"
 version = "0.1.0"
 requires-python = ">=3.11"
-<<<<<<< HEAD
 dependencies = ["fastapi==0.162.0", "pydantic-settings==2.16.2", "SQLAlchemy==2.0.57", "psycopg[binary]==3.3.8", "google-genai==3.0.0", "PyJWT[crypto]==2.15.1", "PyMuPDF==1.28.2", "python-multipart==0.0.33"]
-=======
-dependencies = ["fastapi==0.162.0", "pydantic-settings==2.16.2", "SQLAlchemy==2.0.57", "psycopg[binary]==3.3.8", "google-genai==3.0.0"]
->>>>>>> 939a65438673ccc4b1c06b9cfd8e4ee8e1b5504f
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

@@ -45,9 +45,6 @@ tenacity==9.1.4
 truststore==0.10.5
 urllib3==2.8.0
 websockets==17.4
-<<<<<<< HEAD
 PyJWT[crypto]==2.15.1
 PyMuPDF==1.28.2
 python-multipart==0.0.33
-=======
->>>>>>> 939a65438673ccc4b1c06b9cfd8e4ee8e1b5504f

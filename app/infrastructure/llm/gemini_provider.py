@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 """One bounded multimodal Vertex request, with explicit transient/repair allowances."""
 import logging
 import random
@@ -14,6 +13,7 @@ import httpx2
 from app.domain.entities import OutputLanguage, PreparedDocument
 from app.domain.errors import ProcessingError
 from app.infrastructure.llm.prompts import PROMPT_VERSION, SYSTEM_INSTRUCTION
+from app.infrastructure.llm.response_schema import vertex_response_schema
 from app.schemas.llm_output import InterpretationOutput
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,7 @@ class GeminiProvider:
             if page.image_png:
                 parts.append(types.Part.from_bytes(data=page.image_png, mime_type='image/png'))
         context = {'page_count': len(document.pages), 'visual_pages': [p.info.number for p in document.pages if p.info.needs_visual]}
+        response_schema = vertex_response_schema()
         repair = False
         transient_attempt = 0
         while True:
@@ -51,7 +52,7 @@ class GeminiProvider:
                         model=self.model, contents=[types.Content(role='user', parts=parts)],
                         config=types.GenerateContentConfig(
                             system_instruction=SYSTEM_INSTRUCTION, response_mime_type='application/json',
-                            response_json_schema=InterpretationOutput.model_json_schema(), max_output_tokens=self.max_output_tokens,
+                            response_json_schema=response_schema, max_output_tokens=self.max_output_tokens,
                         ),
                     )
                 candidates = response.candidates or []
@@ -88,20 +89,3 @@ class GeminiProvider:
             delay = min(2 ** transient_attempt + random.uniform(0, 0.25), max(0, deadline - self.clock()))
             self.sleep(delay)
             transient_attempt += 1
-=======
-"""Gemini on Vertex AI adapter boundary (SAD Cloud Run amendment, ADR-017).
-
-Implementation pending with the LLM response schema and domain port.
-Use google-genai Client(vertexai=True, project=..., location=...) with ADC.
-Never provide an API key or load service-account private keys in application code.
-Local ADC: developer OAuth. Cloud Run ADC: the attached easyamt-backend service
-account with roles/aiplatform.user. ADC obtains short-lived metadata credentials;
-do not set GOOGLE_APPLICATION_CREDENTIALS on Cloud Run.
-Service identity is configured at deployment, not selected by application code.
-Inject project/location/model/timeouts; keep sampling parameters unset.
-Hosting and inference locations are separate: Cloud Run europe-west3, Vertex eu.
-The SDK routes eu to https://aiplatform.eu.rep.googleapis.com automatically.
-Preserve one structured multimodal call, typed errors, bounded retries and repair.
-No client is created at import or server startup, so health checks need no Google access.
-"""
->>>>>>> 939a65438673ccc4b1c06b9cfd8e4ee8e1b5504f

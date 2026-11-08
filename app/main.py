@@ -25,7 +25,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api = FastAPI(lifespan=lifespan, title="EasyAmt API", version="0.1.0", docs_url=None if settings.app_env == "production" else "/docs", redoc_url=None)
     api.state.settings = settings
     api.state.database = database
-<<<<<<< HEAD
     reader = PyMuPdfReader(
         max_pages=settings.max_pages, min_chars=settings.min_chars_per_page_digital, dpi=settings.render_dpi,
         image_threshold=settings.pdf_image_coverage_threshold, min_quality=settings.pdf_min_text_quality,
@@ -48,9 +47,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_problem_handlers(api)
     api.include_router(documents_router)
     api.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()], allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"], expose_headers=["Location", "X-Request-ID"])
-=======
-    api.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()], allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"])
->>>>>>> 939a65438673ccc4b1c06b9cfd8e4ee8e1b5504f
     # Cloud Run reserves some paths ending in z at its public frontend.
     @api.get("/health", tags=["health"])
     @api.get("/healthz", tags=["health"])

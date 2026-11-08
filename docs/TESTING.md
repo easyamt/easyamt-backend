@@ -647,7 +647,7 @@ CLI user identity tokens are for authorized developer testing; production caller
 
 ## G. The five verified PDF fixtures
 
-All five files exist under [`tests/test_documents/`](../tests/test_documents/). They are synthetic German letters, not real official documents. Phase-two tests now read these actual PDFs and verify extraction/classification/rendering, structured mocked-model transport and candidate persistence. Human-authored expected interpretations are not observed Gemini results. Semantic quality/injection resistance with the real model remain unexecuted live checks.
+All five files exist under [`tests/test_documents/`](../tests/test_documents/). They are synthetic German letters, not real official documents. Phase-two tests read these actual PDFs and verify extraction/classification/rendering, structured mocked-model transport and candidate persistence. Human-authored expected interpretations are not observed Gemini results. The authorized real-model checks in J8 separately exercised these fixtures; they do not establish general semantic accuracy or injection resistance.
 
 ### G1. [01_digital_text_termin.pdf](../tests/test_documents/01_digital_text_termin.pdf)
 
@@ -971,4 +971,12 @@ Final verification:
 - An explicit `-m live` run **without** the authorization flag skipped all five cases. **No billable PDF request was made.**
 - Docker build/dependency checks, Python compilation, existing dependency-boundary tests, OpenAPI compatibility, PowerShell/Python example syntax, relative links/anchors and private-credential exclusion checks passed. Cloud Build now mounts `pyproject.toml` read-only so its image tests honor the live exclusion/marker configuration.
 
-Real billable PDF tests remain **pending authorization/execution**. No claim of real Gemini OCR/semantic quality is made from mocked outputs. Real Supabase user login plus live inference/storage acceptance remains the explicit J2-J4 procedure, not a reported completed production test. No production document, Auth account/email, cloud IAM policy, schema or deployed revision was changed by this implementation.
+The initial implementation record above predates the authorized live follow-up below. Real Supabase user login plus live inference/storage acceptance remains the explicit J2-J4 procedure, not a reported completed production test. No production document, Auth account/email, cloud IAM policy, schema or deployed revision was changed by this implementation.
+
+### J8. Authorized live PDF correction and verification — 2026-11-08
+
+Local ADC successfully called `gemini-3.8-flash` at `eu`, but the full Pydantic generation schema caused `400 INVALID_ARGUMENT` for all five synthetic PDFs. The adapter now sends a structural schema while retaining every strict local validation rule. Removing only string constraints did not resolve the error; removing the combined range/count/format constraints from the generation schema did. The ordinary SDK serialization test covers the projected wire schema, and additional validation cases retain action/evidence lengths, relative amount bounds and the obligation-count limit.
+
+With that correction, the five-case live suite reported **4 passed, 1 failed**. Every request returned a structurally valid interpretation; case five failed its existing semantic assertion because review warnings were empty. Prompt `phase2-v2` now explicitly requests cancelled-payment and hostile-instruction warnings. A focused real rerun of case five reported **1 passed, 4 deselected**. All five synthetic cases therefore passed across these runs; this does not claim a single five-pass run with the final prompt or prove general semantic accuracy.
+
+Final ordinary regression result: **167 passed, 16 skipped, 5 deselected**. The PostgreSQL cases were skipped because no disposable `INTEGRATION_DATABASE_URL` was configured. The focused offline phase-two suite reported **82 passed**. Live checks used only the existing synthetic PDFs and made no production database writes or deployment changes.

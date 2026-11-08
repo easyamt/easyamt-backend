@@ -10,7 +10,6 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - Liveness and database readiness endpoints.
 - Output-language identifiers: English (default), German and Spanish.
 - Vertex AI configuration fields for project, location and ADC with an attached Cloud Run service account.
-<<<<<<< HEAD
 - Supabase JWT verification through public JWKS: signature, issuer, audience, expiration and UUID user identity.
 - Authenticated document-record creation, listing, retrieval and deletion with explicit ownership checks.
 - Catalog-derived manual SQL baselines and read-only schema compatibility verification.
@@ -20,9 +19,6 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - Atomic persistence of candidate obligations/evidence, owner-scoped analysis/status, quotas and stale-job recovery.
 
 Phases one and two are implemented in this checkout; releasing them still requires the normal reviewed deployment. The JSON metadata endpoint remains unchanged. Use the separate multipart upload for processing; its candidate results are not legally or deterministically verified. See [phase two](docs/phase-two-backend.md).
-=======
-- Automated tests for startup, readiness and configuration.
->>>>>>> 939a65438673ccc4b1c06b9cfd8e4ee8e1b5504f
 
 ## Project structure
 
@@ -131,7 +127,7 @@ The default suite uses synthetic signing keys, mocked JWKS/Vertex transport and 
 
 You can sign up/confirm/sign in through Supabase Auth's REST API from PowerShell, then use the resulting user JWT to test document CRUD, SQL persistence and two-user isolation without a frontend. Private Cloud Run testing uses an authenticated local proxy; no public access change is required.
 
-Five verified fixtures live in [`tests/test_documents/`](tests/test_documents/): digital selectable text, scan-only OCR, a mixed digital/scanned annex, tables with dates/dependencies, and ambiguity/contradictions/prompt injection. Automated tests now exercise extraction/rendering, upload and atomic candidate persistence with mocked interpretations. Real Gemini quality tests remain explicitly billable and have not been run for this implementation. Evidence verification, date resolution and task/DAG planning remain phase-three work.
+Five verified fixtures live in [`tests/test_documents/`](tests/test_documents/): digital selectable text, scan-only OCR, a mixed digital/scanned annex, tables with dates/dependencies, and ambiguity/contradictions/prompt injection. Automated tests exercise extraction/rendering, upload and atomic candidate persistence with mocked interpretations. Authorized real Gemini tests also passed each of the five synthetic cases across the correction runs on 2026-11-08; see [the live verification record](docs/TESTING.md#j8-authorized-live-pdf-correction-and-verification--2026-11-08). These checks remain explicitly billable. Evidence verification, date resolution and task/DAG planning remain phase-three work.
 
 See **[the complete terminal testing guide](docs/TESTING.md)** for reproducible Windows PowerShell 5.1 commands, Linux/macOS notes, safe token handling, automated/container tests and bounded cleanup.
 
@@ -193,7 +189,7 @@ Supabase Auth provides application user identities.
 Cloud Run IAM independently controls who may invoke the backend service.
 ```
 
-Deployment, database readiness and an earlier synthetic Gemini connectivity call have been verified. Source now includes JWT/document CRUD and phase-two PDF candidate processing with upload quotas; those changes still need the normal release process. Deterministic evidence/date/task logic and live PDF model evaluation remain pending. The deployed backend remains private; a browser application on Vercel cannot call it directly using only a Supabase JWT.
+Deployment, database readiness and an earlier synthetic Gemini connectivity call have been verified. Source now includes JWT/document CRUD and phase-two PDF candidate processing with upload quotas; those changes still need the normal release process. Local real-model checks passed each of the five synthetic PDFs across the 2026-11-08 correction runs; deterministic evidence/date/task logic remains pending. The deployed backend remains private; a browser application on Vercel cannot call it directly using only a Supabase JWT.
 
 Use this sequence:
 
