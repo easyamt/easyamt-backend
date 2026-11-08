@@ -189,7 +189,7 @@ def test_phase_two_upload_persists_candidates_without_tasks(postgres_client,toke
         assert all(r['verification_status']==state and r['bounding_boxes'] is None and r['match_score'] is None for r in evidence)
     else:
         assert all(r['verification_status']==state and r['bounding_boxes'] and float(r['match_score'])==1 for r in evidence)
-    assert connection.execute(text('SELECT count(*) FROM tasks WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
+    assert connection.execute(text('SELECT count(*) FROM tasks WHERE document_id=:d'),{'d':document_id}).scalar_one()==len(expected(number)['obligations'])
     assert connection.execute(text('SELECT count(*) FROM task_dependencies WHERE document_id=:d'),{'d':document_id}).scalar_one()==0
     for endpoint in (path,path+'/status',path+'/analysis'):
         assert client.get(endpoint,headers=auth(token_factory(bob))).status_code==404
@@ -336,3 +336,99 @@ def test_phase_three_fuzzy_score_is_normalized_in_postgres(postgres_client,token
     assert evidence['verification']=='verified' and 90 <= evidence['match_score'] < 100 and evidence['boxes']
     stored=connection.execute(text('SELECT match_score FROM evidence WHERE document_id=:d AND user_id=:u'),{'d':doc,'u':alice}).scalar_one()
     assert 0.9 <= float(stored) < 1 and evidence['match_score']==pytest.approx(float(stored)*100)
+
+
+def phase_four_upload(client,user,token_factory,value=None):
+    import sys
+    from types import SimpleNamespace
+    from app.schemas.llm_output import InterpretationOutput
+    sys.path.insert(0,str(ROOT/'tests/fixtures'))
+    from phase4_expected import with_tasks
+    from phase2_expected import FILES
+    value=with_tasks(4) if value is None else value
+    value['obligations'][1]['deadline']={'kind':'relative','date':None,'amount':2,'unit':'weeks','anchor':'receipt',
+        'anchor_text':None,'quote':'innerhalb von zwei Wochen nach Erhalt'}
+    pipeline=client.app.state.pipeline;pipeline.store=client.app.state.database
+    calls=[]
+    def interpret(*a,**k):
+        calls.append(True)
+        return InterpretationOutput.model_validate(value).to_domain()
+    pipeline.provider=SimpleNamespace(interpret=interpret)
+    headers=auth(token_factory(user))
+    response=client.post('/v1/documents/upload',headers=headers,
+        files={'file':('synthetic.pdf',(ROOT/'tests/test_documents'/FILES[3]).read_bytes(),'application/pdf')})
+    assert response.status_code==202
+    return '/v1/documents/'+response.json()['id'],headers,calls
+
+
+def test_phase_four_tasks_and_anchors_are_atomic_scoped_and_idempotent(postgres_client,token_factory):
+    from app.domain.entities import PreparedDocument
+    from uuid import UUID
+    client,(alice,bob),connection=postgres_client
+    path,headers,calls=phase_four_upload(client,alice,token_factory)
+    before=client.get(path+'/analysis',headers=headers).json()
+    tasks=before['tasks'];assert len(tasks)==3
+    assert tasks[1]['blocked_by']==[tasks[0]['id']]
+    assert client.patch('/v1/tasks/'+tasks[1]['id'],headers=headers,json={'status':'done'}).status_code==409
+    assert client.patch('/v1/tasks/'+tasks[0]['id'],headers=auth(token_factory(bob)),json={'status':'done'}).status_code==404
+    changed=client.patch('/v1/tasks/'+tasks[0]['id'],headers=headers,json={'status':'done'})
+    assert changed.status_code==200
+    assert client.patch('/v1/tasks/'+tasks[0]['id'],headers=headers,json={'status':'done'}).json()==changed.json()
+    updated=client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-11-01'})
+    assert updated.status_code==200,updated.text
+    assert updated.json()['tasks'][0]['due_date']==updated.json()['tasks'][1]['due_date']=='2026-11-15'
+    assert updated.json()['tasks'][0]['status']=='done'
+    cleared=client.patch(path+'/anchors',headers=headers,json={'receipt_date':None}).json()
+    assert cleared['tasks'][0]['due_date']=='2026-11-20' and cleared['tasks'][1]['due_date'] is None
+    assert [t['id'] for t in cleared['tasks']]==[t['id'] for t in tasks]
+    assert [t['depends_on'] for t in cleared['tasks']]==[t['depends_on'] for t in tasks]
+    assert [o['evidence'] for o in cleared['obligations']]==[o['evidence'] for o in before['obligations']]
+    with client.app.state.database.documents() as repo:
+        assert repo.complete(alice,UUID(path.rsplit('/',1)[1]),PreparedDocument(()),None) is False
+    assert len(calls)==1
+    assert client.delete(path,headers=headers).status_code==204
+    for table in ('tasks','task_dependencies'):
+        assert connection.execute(text(f'SELECT count(*) FROM {table} WHERE document_id=:d AND user_id=:u'),
+            {'d':path.rsplit('/',1)[1],'u':alice}).scalar_one()==0
+
+
+@pytest.mark.parametrize('boundary',['task','edge','anchor','status'])
+def test_phase_four_sql_failures_roll_back_all_affected_rows(postgres_client,token_factory,boundary):
+    from sqlalchemy import event
+    from app.infrastructure.persistence.models import TaskRow,TaskDependencyRow
+    client,(alice,_),connection=postgres_client
+    attempted=[]
+    def reject(*args):
+        attempted.append(True)
+        raise IntegrityError('private SQL',{},Exception('private content'))
+    if boundary in ('task','edge'):
+        model=TaskRow if boundary=='task' else TaskDependencyRow
+        event.listen(model,'before_insert',reject)
+        try:path,headers,_=phase_four_upload(client,alice,token_factory)
+        finally:event.remove(model,'before_insert',reject)
+        assert client.get(path+'/status',headers=headers).json()['error_code']=='persist_failed'
+        for table in ('obligations','evidence','tasks','task_dependencies'):
+            assert connection.execute(text(f'SELECT count(*) FROM {table} WHERE document_id=:d'),{'d':path.rsplit('/',1)[1]}).scalar_one()==0
+    else:
+        path,headers,_=phase_four_upload(client,alice,token_factory)
+        before=client.get(path+'/analysis',headers=headers).json()
+        event.listen(TaskRow,'before_update',reject)
+        try:
+            response=(client.patch(path+'/anchors',headers=headers,json={'receipt_date':'2026-11-01'}) if boundary=='anchor'
+                else client.patch('/v1/tasks/'+before['tasks'][0]['id'],headers=headers,json={'status':'done'}))
+        finally:event.remove(TaskRow,'before_update',reject)
+        assert response.status_code==503
+        assert client.get(path+'/analysis',headers=headers).json()==before
+    assert attempted
+
+
+@pytest.mark.parametrize('different_user',[True,False])
+def test_phase_four_task_fks_prevent_cross_owner_or_document_edges(postgres_client,token_factory,different_user):
+    client,(alice,bob),connection=postgres_client
+    path,headers,_=phase_four_upload(client,alice,token_factory)
+    other,other_headers,_=phase_four_upload(client,bob if different_user else alice,token_factory)
+    a=client.get(path+'/analysis',headers=headers).json()['tasks'][0]['id']
+    b=client.get(other+'/analysis',headers=other_headers).json()['tasks'][0]['id']
+    with pytest.raises(IntegrityError),connection.begin_nested():
+        connection.execute(text('INSERT INTO task_dependencies(task_id,depends_on_task_id,user_id,document_id) VALUES (:a,:b,:u,:d)'),
+            {'a':a,'b':b,'u':alice,'d':path.rsplit('/',1)[1]})

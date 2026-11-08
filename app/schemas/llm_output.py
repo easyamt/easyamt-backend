@@ -60,6 +60,20 @@ class RecognizedPage(StrictOutput):
     uncertainties: list[str] = Field(max_length=20)
 
 
+class TaskCandidate(StrictOutput):
+    local_id: str = Field(pattern=r'^t[1-9][0-9]{0,14}$')
+    title: str = Field(min_length=1, max_length=500)
+    obligation_id: str | None = Field(pattern=r'^o[1-9][0-9]*$')
+    depends_on: list[str] = Field(max_length=30)
+    priority: Literal['high', 'medium', 'low']
+
+    @model_validator(mode='after')
+    def nonempty_title(self):
+        if not self.title.strip():
+            raise ValueError('empty_task_title')
+        return self
+
+
 class InterpretationOutput(StrictOutput):
     document_type: Literal["request_for_additional_documents", "decision_notice", "appointment_invitation", "payment_demand", "hearing_notice", "information_only", "other"]
     detected_language: str = Field(min_length=2, max_length=10)
@@ -70,6 +84,7 @@ class InterpretationOutput(StrictOutput):
     obligations: list[ObligationCandidate] = Field(max_length=20)
     uncertainties: list[Uncertainty] = Field(max_length=30)
     page_texts: list[RecognizedPage] = Field(max_length=8)
+    tasks: list[TaskCandidate] = Field(default_factory=list, max_length=30)
 
     @model_validator(mode="after")
     def page_and_reference_bounds(self, info: ValidationInfo):
@@ -98,4 +113,5 @@ class InterpretationOutput(StrictOutput):
             obligations=tuple(o.model_dump(mode="json") for o in self.obligations),
             uncertainties=tuple(u.model_dump() for u in self.uncertainties),
             page_texts=tuple(p.model_dump() for p in self.page_texts),
+            tasks=tuple(task.model_dump() for task in self.tasks),
         )

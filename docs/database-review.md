@@ -23,12 +23,14 @@ The disposable PostgreSQL tests reconstruct/reapply the baseline with preserved 
 
 ## Deferred work
 
+Phase-four follow-up: existing tasks/task_dependencies columns and composite FKs are mapped without DDL. Result completion writes all five tables atomically; task state and anchor changes serialize through an owned document row lock. Task local IDs and original indices are stored as document metadata because tasks has no local_key column. No blocked value is persisted. See [phase-four report](phase-four-backend.md) for rollback, isolation and graph tests.
+
 Phase-three follow-up: the existing evidence/deadline columns and constraints support the implementation without DDL. The adapter now maps verification/coordinates and explicitly converts SQL match_score 0..1 to API 0..100; it persists resolved deadlines/anchor dates. Owner-scoped PATCH recalculation, rollback and fuzzy score conversion passed with disposable PostgreSQL. See [phase-three validation](phase-three-backend.md). This follow-up did not reinspect or mutate production records.
 
 - Numeric confidence still needs an explicit domain/API contract; it is not automatically a calibrated probability.
-- Future adapters must map page_number/page, bounding_boxes/boxes, sort_order/position, verification_status/verification and is_completed/todo-or-done deliberately.
+- Preserve the implemented mappings page_number/page, bounding_boxes/boxes, sort_order/position, verification_status/verification and is_completed/todo-or-done when changing adapters.
 - The implemented match_score conversion must be preserved when adapters change.
 - The proposed status/updated_at watchdog index is absent and remains deferred with watchdog implementation.
-- Task planning, complete function/grant audits and production session/invocation release verification remain separate work.
+- Complete function/grant audits and production session/invocation release verification remain separate work.
 
 The [catalog snapshot](database-inspection.json) contains schema metadata only. Readiness checks connectivity, not full schema compatibility, user isolation or Vertex availability.

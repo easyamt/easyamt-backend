@@ -18,7 +18,7 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - A single fused Vertex Gemini OCR/interpretation request with structured Pydantic output, bounded retries and one repair allowance.
 - Atomic persistence of candidate obligations/evidence, owner-scoped analysis/status, quotas and stale-job recovery.
 
-Phases one, two and three are implemented in this checkout; releasing them still requires the normal reviewed deployment. The JSON metadata endpoint remains unchanged. The separate multipart upload now performs digital evidence matching and deterministic deadline resolution. Textual verification does not verify an obligation's meaning or legal accuracy. See [phase three](docs/phase-three-backend.md).
+Phases one through four are implemented in this checkout; releasing them still requires the normal reviewed deployment. The JSON metadata endpoint remains unchanged. Multipart upload performs interpretation, evidence matching, deadline resolution and deterministic task planning. Textual matching does not verify an obligation's meaning or legal accuracy. See [phase four](docs/phase-four-backend.md).
 
 ## Project structure
 
@@ -135,7 +135,7 @@ See **[the complete terminal testing guide](docs/TESTING.md)** for reproducible 
 
 Keep the existing JWT/Supabase configuration. `POST /v1/documents/upload` accepts multipart `file`, optional `output_language` (`en/de/es`) and optional `receipt_date`. It validates the actual PDF, computes its hash, returns 202 and processes in a background task. Poll `/v1/documents/{id}/status`, then fetch `/v1/documents/{id}/analysis` when completed. **Completed means candidate interpretation persisted**, not evidence/legal verification.
 
-Digital pages are extracted locally. Scanned/mixed pages are rendered and sent with page-labelled digital text in one structured Vertex call for joint OCR/interpretation. Phase three matches citations against original digital words before OCR merging and computes dates in code. Results persist to existing documents/obligations/evidence with appropriate verification labels, digital boxes, scores and resolvable due dates. No tasks/dependencies, original PDF or full-page transcription are stored. Upload size, pages, native render/text budgets, job concurrency, daily counts and request deadlines are bounded.
+Digital pages are extracted locally. Scanned/mixed pages are rendered and sent with page-labelled text in one structured Vertex call. Phase three matches citations against original digital words and computes dates; phase four sanitizes task dependencies, orders the checklist and propagates due dates with NetworkX. All results persist atomically to the existing five tables. No original PDF or full-page transcription is stored. Upload size, pages, native render/text budgets, concurrency, quotas and request deadlines are bounded.
 
 See [implementation, decisions and known limitations](docs/phase-two-backend.md) and [PowerShell 5.1 multipart/live-test examples](docs/TESTING.md#j-phase-two-upload-and-candidate-analysis). ADC and the verified `eu`/`gemini-3.8-flash` configuration are unchanged; no new Google credentials or infrastructure are required.
 
@@ -149,7 +149,17 @@ Evidence states are `verified`, `page_only`, `unverified`; deadline states are `
 
 See [algorithms, API contract, persistence and validation report](docs/phase-three-backend.md) and [PowerShell 5.1 testing](docs/TESTING.md#k-phase-three-evidence-and-deadlines). The final local suite passed **286 tests with disposable PostgreSQL**, with **100% domain/application line and branch coverage**. The five live tests remain excluded from ordinary checks.
 
+## Phase-four task planning and checklist
+
+`GET /v1/documents/{id}` now includes obligations and ordered tasks for completed records; `/analysis` keeps its nested document shape and adds `tasks`. `PATCH /v1/tasks/{task_id}` accepts only `{"status":"todo"}` or `{"status":"done"}`. JWT ownership is mandatory. Blocking is computed from unfinished prerequisites; completing a blocked task or reopening a prerequisite with completed descendants returns 409. Repeating a state is idempotent.
+
+`PATCH /v1/documents/{id}/anchors` recalculates obligation and task due dates in one transaction without inference, preserving IDs, edges, completion states and evidence. The planner uses prerequisite-to-dependent edges, deterministic cycle removal and lexicographical topological order by date, priority and original index. Unknown dates stay unknown unless a successor imposes a bound. Missing proposals fall back to one task per obligation. Task titles retain the linked obligation's action and conditions; unsupported standalone instructions are discarded with warnings.
+
+See the [phase-four report](docs/phase-four-backend.md) and [PowerShell 5.1 test guide](docs/TESTING.md#l-phase-four-task-planning-and-checklist). The same multimodal model response includes task candidates; no separate planning call was added. Current prompt `phase4-v2` clarifies numeric relative deadlines and unquantified timing. The [live Vertex report](docs/phase-four-vertex-live.md) records four passes and one scanned-PDF failure with v1, its diagnosis, and a successful scan-only follow-up with v2; the remaining PDFs have not been rerun with v2.
+
 ## Phase-one authentication and document records
+
+The phase-one behavior below remains compatible; completed document GET responses additionally include phase-four obligations/tasks.
 
 Configure `SUPABASE_URL` for the same project as the database and frontend. The existing project publishes ES256 keys. The verifier allows ES256/RS256, derives the issuer/JWKS URL from that trusted origin, caches the key set for 300 seconds and uses a five-second fetch timeout. Optional public settings are `SUPABASE_JWT_AUDIENCE=authenticated`, `SUPABASE_JWKS_TIMEOUT_SECONDS=5` and `SUPABASE_JWKS_CACHE_SECONDS=300`. No shared signing secret or backend service-role key is needed for user-token verification.
 

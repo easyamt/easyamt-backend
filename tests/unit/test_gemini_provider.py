@@ -81,6 +81,32 @@ def test_structural_repair_once(digital):
     assert len(fake.calls)==2
 
 
+def test_scan_repair_retains_unquantified_timing_without_inventing_an_interval(caplog):
+    from copy import deepcopy
+    prepared=PyMuPdfReader().extract((Path(__file__).resolve().parents[1]/'test_documents'/FILES[1]).read_bytes())
+    invalid=expected(2)
+    conditional=deepcopy(invalid['obligations'][0])
+    conditional.update(local_id='o2',action='PRIVATE_INVALID_MODEL_TEXT',
+        conditions='If unable to submit, notify before the deadline expires.')
+    conditional['deadline']={'kind':'relative','date':None,'amount':None,'unit':None,'anchor':None,
+        'anchor_text':None,'quote':'vor Ablauf der Frist'}
+    invalid['obligations'].append(conditional)
+    corrected=deepcopy(invalid)
+    corrected['obligations'][1]['action']='Notify if unable to submit on time'
+    corrected['obligations'][1]['deadline']['kind']='none'
+    fake=FakeClient([response(invalid),response(corrected)])
+    result=provider(fake).interpret(prepared,OutputLanguage.ENGLISH,deadline=time.monotonic()+60)
+    assert len(fake.calls)==2 and fake.closed==2
+    assert result.obligations[1]['deadline']['kind']=='none'
+    assert result.obligations[1]['conditions']=='If unable to submit, notify before the deadline expires.'
+    assert result.obligations[1]['deadline']['quote']=='vor Ablauf der Frist'
+    repair=fake.calls[1]['contents'][0].parts[-1].text
+    assert 'amount is an explicit positive integer' in repair and 'before' in repair
+    assert 'PRIVATE_INVALID_MODEL_TEXT' not in repair+caplog.text
+    assert fake.calls[0]['config'].response_json_schema==fake.calls[1]['config'].response_json_schema
+    assert fake.options[0]['location']==fake.options[1]['location']=='eu'
+
+
 @pytest.mark.parametrize('error', [APIError(429,{'error':{'message':'private provider text'}}),APIError(503,{}),httpx.ReadTimeout('private'),httpx2.ReadTimeout('private'),TimeoutError()])
 def test_bounded_retry(digital,error):
     fake=FakeClient([error,response(expected(1))])
