@@ -1,0 +1,14 @@
+# Allowlist for an explicit gcloud builds submit; GitHub triggers clone the repo.
+*
+!app/
+!app/**
+!tests/
+!tests/**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!pyproject.toml
+!test_vertex.py
+!cloudbuild.yaml
+**/__pycache__/**
+**/*.pyc

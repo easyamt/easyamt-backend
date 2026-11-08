@@ -8,6 +8,7 @@ RUN useradd --create-home appuser
 WORKDIR /app
 COPY app ./app
 USER appuser
-ENV PORT=8000
-HEALTHCHECK CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.getenv('PORT','8000')+'/healthz')"
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+# Cloud Run injects PORT. Keep a local default and a single MVP worker.
+ENV PORT=8080
+HEALTHCHECK CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.getenv('PORT','8080')+'/healthz')"
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1"]

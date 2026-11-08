@@ -1,6 +1,10 @@
 .git
 .env
 .venv
+**/.venv
+tmp
+output
+docs/sad
 tests
 **/__pycache__
 .coverage

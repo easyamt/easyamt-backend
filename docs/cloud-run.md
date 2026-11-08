@@ -1,0 +1,77 @@
+# Cloud Run deployment
+
+The React/TypeScript SPA remains on Vercel. FastAPI runs on Google Cloud Run in `europe-west3`, with Supabase PostgreSQL/Auth and the existing PyMuPDF/Pydantic/NetworkX boundaries unchanged. Gemini is called through Vertex AI. The runtime identity is the attached `easyamt-backend` service account, discovered through ADC; no Google JSON key or external federation is required.
+
+The deployment template and `cloudbuild.yaml` configure container deployment. The PDF/LLM pipeline and user JWT verification remain pending; a successful deployment does not prove inference or application readiness.
+
+## 1. Project and runtime identity
+
+An authorized administrator enables Cloud Run, Vertex AI, Artifact Registry and Secret Manager APIs in the chosen billed project. Create `easyamt-backend` and grant it `roles/aiplatform.user` in the Vertex project. Do not weaken the organization policy blocking service-account key creation.
+
+The deployer needs permission to deploy the image and `roles/iam.serviceAccountUser` on the runtime account to attach it. Do not give the runtime account deployment/admin roles. Image build/publish permissions belong to the build/deploy identity; building must not invoke Vertex or require runtime credentials.
+
+## 2. Environment and secrets
+
+Use `.env.example` locally. On Cloud Run set `APP_ENV=production`, the exact Vercel origin in `CORS_ORIGINS`, `SUPABASE_URL`, the Vertex switch, project, location and verified model.
+
+Cloud Run hosting uses `europe-west3`. Verify model availability in that EU inference location separately; no implicit global fallback is allowed. A different inference region needs an explicit decision. Set the runtime account on the service; putting an email in `.env` does not attach an identity.
+
+Create `easyamt-database-url` and `easyamt-supabase-service-role-key` in Secret Manager. Grant `roles/secretmanager.secretAccessor` to the runtime account on those individual secrets only. The template pins secret version `1`; replace it deliberately if needed. Database access retains the existing Supabase session pooler with TLS.
+
+Do not set `GOOGLE_APPLICATION_CREDENTIALS`, Google API keys or external identity-provider variables. Do not copy `.env`, local OAuth credentials or Google private keys into the image. ADC obtains short-lived credentials from the Cloud Run metadata service.
+
+## 3. Container and background work
+
+The Dockerfile uses the platform-provided `PORT`, listens on `0.0.0.0` and runs one uvicorn worker. Cloud Run startup/liveness probes use `/healthz`; Docker `HEALTHCHECK` does not configure Cloud Run probes. `/readyz` checks PostgreSQL separately during release verification.
+
+The MVP upload returns 202 while an in-process task continues. To preserve this, the template uses instance-based billing (CPU throttling disabled), one minimum instance and one maximum instance. This prevents CPU suspension after the response and preserves the in-memory job cap. Idle charges apply; free hosting is not promised. External keep-alive pings are unnecessary.
+
+The template starts with one CPU, 1 GiB memory and HTTP concurrency 8 so polling can coexist with work; measure memory against the existing upload/page/job limits. HTTP concurrency is distinct from `MAX_CONCURRENT_JOBS=2`. The 300-second HTTP timeout does not supervise post-response work: the pipeline timeout/watchdog remains required. Restarts and revision replacement can lose PDF bytes and tasks; persisted status and user retry remain the recovery mechanism. Avoid multiple workers/instances and split-revision traffic without revisiting quotas/job coordination. A durable queue remains deferred.
+
+## 4. Build and release
+
+Run existing checks and build the existing Dockerfile. Publish to the Artifact Registry Docker repository `easyamt-images` in `europe-west3` using the dedicated build identity; record the immutable image digest.
+
+Make a deployment-specific copy of `deploy/cloud-run.yaml`. Replace `PROJECT_ID`, `IMAGE_DIGEST`, Vercel origin, Supabase URL and verified model. Keep secrets out of YAML/Git. Review the identity, IAM grants, secret versions, CPU allocation and instance limits. An authorized deployer can then apply the reviewed file:
+
+```powershell
+gcloud run services replace PATH_TO_REVIEWED_SERVICE.yaml --project YOUR_PROJECT_ID --region europe-west3
+```
+
+The template does not change invoker IAM. Keep the service private while user authentication is pending. Browser calls from Vercel ultimately require public Cloud Run invocation plus backend validation of Supabase bearer JWTs; a Supabase token is not a Google invoker token. Do not publish document/account endpoints before JWT verification, user scoping and quotas exist. Redeploying an already-public service does not revoke its invoker policy.
+
+## 5. Release verification
+
+Confirm the revision's `easyamt-backend` account, region, image digest, CPU allocation and instance limits. Check `/healthz` and `/readyz` with the invocation method allowed by the service IAM policy. After the adapter exists, make a synthetic Vertex request using runtime ADC and verify usage/credits. Exercise token renewal, model/region failures and watchdog recovery. Logs go to Cloud Logging under the existing content-free policy. Verify Cloud Run/Vertex budget alerts and application quotas; alerts do not stop spending.
+
+## 6. Automatic deployment from GitHub main
+
+`cloudbuild.yaml` implements `main push -> Cloud Build -> image build -> isolated tests -> Artifact Registry -> Cloud Run`. The regional second-generation connection is `easyamt-github`, linked repository resource `easyamt-easyamt-backend` (GitHub `easyamt/easyamt-backend`), and trigger `easyamt-deploy` with branch pattern `^main$`. These regional resources use `europe-west3` in project `gen-lang-client-0222987100`.
+
+The build identity is `easyamt-cloud-build@gen-lang-client-0222987100.iam.gserviceaccount.com`, separate from FastAPI's `easyamt-backend` runtime account. Build permissions: `roles/run.developer` and `roles/logging.logWriter` on the project; `roles/artifactregistry.writer` only on `easyamt-images`; `roles/iam.serviceAccountUser` only on `easyamt-backend`. The build account does not receive runtime Vertex or Supabase secret access.
+
+Official builder images are pinned by digest. Tests run inside the newly built Python 3.13 container with test files mounted read-only; no production secrets or ADC credentials are injected into that test container. A test failure prevents the push/deploy steps. The image is tagged with `COMMIT_SHA`, resolved to its digest, and deployed by digest. Cloud Run receives the existing single-instance, always-allocated CPU settings and HTTP probes. CPU/minimum-instance idle costs apply.
+
+The deployment never disables the invoker IAM check or grants public invocation. New services stay private. It updates only hosting/basic Vertex environment settings; Supabase secret references, the verified model and CORS settings must be configured separately and are preserved. The initial scaffold can serve `/healthz` while `/readyz` returns 503 until the database configuration exists.
+
+For the initial GitHub connection, the Cloud Build service agent temporarily needs Secret Manager Admin to create its OAuth secret. After installation reaches `COMPLETE`, restrict it to Secret Accessor on that connection's specific secret and remove the temporary project-wide Admin grant. Never read or copy the OAuth token into source code. GitHub authorization/application installation must be completed by an authorized user and can require organization approval.
+
+Once `cloudbuild.yaml` is present in remote `main` and the connection is complete, the trigger uses:
+
+```powershell
+gcloud builds triggers create github --name=easyamt-deploy --repository=projects/gen-lang-client-0222987100/locations/europe-west3/connections/easyamt-github/repositories/easyamt-easyamt-backend --branch-pattern='^main$' --build-config=cloudbuild.yaml --region=europe-west3 --project=gen-lang-client-0222987100 --service-account=projects/gen-lang-client-0222987100/serviceAccounts/easyamt-cloud-build@gen-lang-client-0222987100.iam.gserviceaccount.com
+```
+
+Pushing to `main` after trigger creation runs it automatically. If the configuration was pushed before the trigger existed, verify the first release with `gcloud builds triggers run easyamt-deploy --branch=main --region=europe-west3 --project=gen-lang-client-0222987100`. This starts a billable build/deployment; no Google model inference is part of the pipeline.
+
+## Official references
+
+- https://cloud.google.com/run/docs/configuring/services/service-identity
+- https://cloud.google.com/run/docs/securing/service-identity
+- https://cloud.google.com/run/docs/configuring/billing-settings
+- https://cloud.google.com/run/docs/configuring/min-instances
+- https://cloud.google.com/run/docs/container-contract
+- https://cloud.google.com/run/docs/configuring/secrets
+- https://cloud.google.com/run/docs/configuring/healthchecks
+- https://cloud.google.com/build/docs/automating-builds/github/connect-repo-github
+- https://cloud.google.com/build/docs/deploying-builds/deploy-cloud-run

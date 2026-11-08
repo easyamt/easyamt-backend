@@ -9,7 +9,7 @@ Python and FastAPI backend with PostgreSQL connectivity through SQLAlchemy and p
 - PostgreSQL connection pool, connection/query timeouts and shutdown cleanup.
 - Liveness and database readiness endpoints.
 - Output-language identifiers: English (default), German and Spanish.
-- Vertex AI configuration fields for project, location and ADC/WIF setup.
+- Vertex AI configuration fields for project, location and ADC with an attached Cloud Run service account.
 - Automated tests for startup, readiness and configuration.
 
 ## Project structure
@@ -105,7 +105,16 @@ The tests cover application startup, readiness responses, database connection fa
 
 ## Documentation
 
+The backend deployment target is Cloud Run in `europe-west3`; the frontend remains on Vercel. Attach `easyamt-backend@PROJECT_ID.iam.gserviceaccount.com` with `roles/aiplatform.user`. ADC uses that identity automatically; no Google JSON key, external federation or `GOOGLE_APPLICATION_CREDENTIALS` variable is required in production.
+
+See [Cloud Run deployment](docs/cloud-run.md) and the [deployment template](deploy/cloud-run.yaml). The MVP background pipeline requires CPU always allocated and one minimum/maximum instance, with idle costs. Public ingress requires a separate decision; the PDF/LLM pipeline and JWT verification remain pending.
+
+Automatic releases use [cloudbuild.yaml](cloudbuild.yaml): a push to `main` triggers Cloud Build, container tests, image publication and private Cloud Run deployment. The build account `easyamt-cloud-build` is separate from the runtime account `easyamt-backend`. See the deployment guide for the regional GitHub connection/trigger and required IAM permissions. Runtime secrets/model/CORS are configured separately and preserved across releases.
+
 - [Architecture](docs/architecture.md)
-- [Vertex AI configuration: ADC and WIF](docs/vertex-ai.md)
+- [SAD v1.3 LaTeX source](docs/sad/main.tex)
+- [SAD v1.3 PDF](output/pdf/EasyAmt_SAD_v1.3_Cloud_Run.pdf)
+- [Vertex AI configuration: ADC and service account](docs/vertex-ai.md)
+- [Cloud Run deployment](docs/cloud-run.md)
 - [Database review](docs/database-review.md)
 - [Database catalog snapshot](docs/database-inspection.json)
