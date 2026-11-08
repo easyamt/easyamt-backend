@@ -2,7 +2,7 @@
 
 The React/TypeScript SPA remains on Vercel. FastAPI runs on Google Cloud Run in `europe-west3`, with Supabase PostgreSQL/Auth and the existing PyMuPDF/Pydantic/NetworkX boundaries unchanged. Gemini is called through Vertex AI. The runtime identity is the attached `easyamt-backend` service account, discovered through ADC; no Google JSON key or external federation is required.
 
-The deployment template and `cloudbuild.yaml` configure container deployment. The PDF/LLM pipeline and user JWT verification remain pending; a successful deployment does not prove inference or application readiness.
+The deployment template and `cloudbuild.yaml` configure container deployment. Source implements user JWT/document CRUD, PDF processing and phase-three deterministic evidence/deadline engines; it still needs the normal reviewed release. Task planning remains phase-four work. A successful deployment does not prove model quality or readiness. See [phase one](phase-one-backend.md), [phase two](phase-two-backend.md) and [phase three](phase-three-backend.md).
 
 ## 1. Project and runtime identity
 
@@ -14,6 +14,8 @@ The deployer needs permission to deploy the image and `roles/iam.serviceAccountU
 
 Use `.env.example` locally. On Cloud Run set `APP_ENV=production`, the exact Vercel origin in `CORS_ORIGINS`, `SUPABASE_URL`, the Vertex switch, project, location and verified model.
 
+JWT validation derives its issuer/JWKS endpoint from SUPABASE_URL. Optional ordinary variables are SUPABASE_JWT_AUDIENCE=authenticated, SUPABASE_JWKS_TIMEOUT_SECONDS=5 and SUPABASE_JWKS_CACHE_SECONDS=300. No new signing secret is needed for the verified ES256 project. The backend service-role secret remains reserved for future authorized administrative operations, not user authentication.
+
 Cloud Run hosting uses `europe-west3`; Vertex inference uses `GOOGLE_CLOUD_LOCATION=eu` with `GEMINI_MODEL=gemini-3.8-flash`. The model is offered at global/us/eu endpoints, not at europe-west3. The SDK routes eu to `https://aiplatform.eu.rep.googleapis.com`. The backend remains in Frankfurt; inference uses the European Union multi-region. No implicit global fallback is allowed. Set the runtime account on the service; putting an email in `.env` does not attach an identity.
 
 Create `easyamt-database-url` and `easyamt-supabase-service-role-key` in Secret Manager. Grant `roles/secretmanager.secretAccessor` to the runtime account on those individual secrets only. The template pins secret version `1`; replace it deliberately if needed. Database access retains the existing Supabase session pooler with TLS.
@@ -24,7 +26,7 @@ Do not set `GOOGLE_APPLICATION_CREDENTIALS`, Google API keys or external identit
 
 The Dockerfile uses the platform-provided `PORT`, listens on `0.0.0.0` and runs one uvicorn worker. Cloud Run startup/liveness probes use `/health`; Docker `HEALTHCHECK` does not configure Cloud Run probes. `/ready` checks PostgreSQL separately during release verification. Existing `/healthz` and `/readyz` aliases are retained locally; use the new aliases externally because Cloud Run reserves some URL paths ending in `z` and may return its own 404 before reaching FastAPI.
 
-The MVP upload returns 202 while an in-process task continues. To preserve this, the template uses instance-based billing (CPU throttling disabled), one minimum instance and one maximum instance. This prevents CPU suspension after the response and preserves the in-memory job cap. Idle charges apply; free hosting is not promised. External keep-alive pings are unnecessary.
+The phase-two /upload endpoint returns 202 while an in-process task continues; phase-one JSON metadata creation returns 201 without scheduling work. The template uses instance-based billing (CPU throttling disabled), one minimum instance and one maximum instance. This prevents CPU suspension after the response and supports the implemented in-memory job cap. Idle charges apply; free hosting is not promised. External keep-alive pings are unnecessary.
 
 The template starts with one CPU, 1 GiB memory and HTTP concurrency 8 so polling can coexist with work; measure memory against the existing upload/page/job limits. HTTP concurrency is distinct from `MAX_CONCURRENT_JOBS=2`. The 300-second HTTP timeout does not supervise post-response work: the pipeline timeout/watchdog remains required. Restarts and revision replacement can lose PDF bytes and tasks; persisted status and user retry remain the recovery mechanism. Avoid multiple workers/instances and split-revision traffic without revisiting quotas/job coordination. A durable queue remains deferred.
 
@@ -38,7 +40,7 @@ Make a deployment-specific copy of `deploy/cloud-run.yaml`. Replace `PROJECT_ID`
 gcloud run services replace PATH_TO_REVIEWED_SERVICE.yaml --project YOUR_PROJECT_ID --region europe-west3
 ```
 
-The template does not change invoker IAM. Keep the service private while user authentication is pending. Browser calls from Vercel ultimately require public Cloud Run invocation plus backend validation of Supabase bearer JWTs; a Supabase token is not a Google invoker token. Do not publish document/account endpoints before JWT verification, user scoping and quotas exist. Redeploying an already-public service does not revoke its invoker policy.
+The template does not change invoker IAM. Keep the current service private until phase-one JWT/document isolation is released and verified and a separate access decision is made. Browser calls from Vercel ultimately require a compatible invocation design plus backend validation of Supabase bearer JWTs; a Supabase token is not a Google invoker token. An authorized private-service tester can use X-Serverless-Authorization for the Google identity token alongside Authorization for the Supabase user token. Paid analysis endpoints remain deferred until their quotas/user controls exist. Redeploying an already-public service does not revoke its invoker policy.
 
 ## 5. Release verification
 

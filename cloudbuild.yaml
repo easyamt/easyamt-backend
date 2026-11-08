@@ -17,6 +17,7 @@ steps:
       - --entrypoint=python
       - --volume=/workspace/tests:/app/tests:ro
       - --volume=/workspace/test_vertex.py:/app/test_vertex.py:ro
+      - --volume=/workspace/pyproject.toml:/app/pyproject.toml:ro
       - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_IMAGE_REPOSITORY}/backend:$COMMIT_SHA
       - -m
       - pytest
