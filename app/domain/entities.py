@@ -100,7 +100,7 @@ class Analysis:
 @dataclass(frozen=True, slots=True)
 class ProcessingLimits:
     max_bytes: int = 5242880
-    stale_seconds: int = 300
+    stale_seconds: int = 180
     concurrent_jobs: int = 2
     per_user_daily: int = 5
     global_daily: int = 200

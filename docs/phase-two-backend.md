@@ -65,7 +65,7 @@ The Vertex generation schema is a structural projection of that model: object fi
 
 The ordinary success path is one request. Explicit transient errors (429/selected 5xx or transport/timeouts) can retry at most `GEMINI_MAX_RETRIES` times with bounded exponential backoff/jitter. SDK internal retries are disabled to prevent multiplied retries. One structural repair is allowed, with the original inputs plus a generic correction instruction; invalid model output/validation inputs are not echoed into logs. Truncated or blocked responses fail without an unbounded repair loop. The combined maximum is **`GEMINI_MAX_RETRIES + 2` requests**, bounded further by the job deadline. A timeout cannot guarantee the remote service did not already process a request; retries may still incur additional billable usage.
 
-Logs record model/prompt version, attempt/repair indicators and total tokens only. Exceptions are translated to content-free codes: `llm_unavailable`, `llm_blocked`, `llm_invalid_output`, `analysis_timeout`, `persist_failed`, `internal_error` or safe PDF rejection codes.
+Logs record a random operation ID, model/location/prompt version, attempt/repair indicators, per-attempt duration and timeout, outcome, HTTP status when known, exception class and available token counts. They exclude source text, model output, exception messages and provider bodies. Exceptions are translated to content-free codes: `llm_unavailable`, `llm_blocked`, `llm_invalid_output`, `analysis_timeout`, `persist_failed`, `internal_error` or safe PDF rejection codes.
 
 ## Supabase mapping without schema changes
 
@@ -82,7 +82,7 @@ The SQL JSON mapping explicitly uses `none_as_null=True` for absent `bounding_bo
 
 ## Background execution, admission and failure recovery
 
-Defaults remain one uvicorn worker/Cloud Run instance, CPU always allocated, two in-process job slots, per-user five/global 200 UTC-day document counts, 300-second job/stale budget. Upload admission failures release their slot; background completion/failure/deletion releases it in `finally`. Active/failed/deleted rows cannot be overwritten into completed by a late result. A failed status write during a database outage is logged without contents; the subsequent status/analysis read applies the race-safe stale update after recovery.
+Defaults remain one uvicorn worker/Cloud Run instance, CPU always allocated, two in-process job slots, per-user five/global 200 UTC-day document counts, 180-second job/stale budget. Upload admission failures release their slot; background completion/failure/deletion releases it in `finally`. Active/failed/deleted rows cannot be overwritten into completed by a late result. A failed status write during a database outage is logged without contents; the subsequent status/analysis read applies the race-safe stale update after recovery.
 
 Status polling expires only nonterminal rows with a non-null stage and old `updated_at`. It does not turn phase-one metadata-only records into failed jobs. Because a failed result can no longer satisfy the conditional processing write, a timed-out job cannot later resurrect itself.
 

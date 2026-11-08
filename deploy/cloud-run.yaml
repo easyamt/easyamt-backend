@@ -53,6 +53,12 @@ spec:
               value: eu
             - name: GEMINI_MODEL
               value: gemini-3.8-flash
+            - name: GEMINI_TIMEOUT_SECONDS
+              value: '90'
+            - name: GEMINI_MAX_RETRIES
+              value: '1'
+            - name: PIPELINE_STALE_AFTER_SECONDS
+              value: '180'
             - name: SUPABASE_URL
               value: https://YOUR_PROJECT_REF.supabase.co
             - name: DATABASE_URL

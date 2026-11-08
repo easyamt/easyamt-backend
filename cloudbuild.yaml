@@ -48,7 +48,7 @@ steps:
           --no-cpu-throttling --min-instances=1 --max-instances=1 \
           --startup-probe='httpGet.path=/health,httpGet.port=8080,periodSeconds=5,timeoutSeconds=2,failureThreshold=24' \
           --liveness-probe='httpGet.path=/health,httpGet.port=8080,periodSeconds=30,timeoutSeconds=2,failureThreshold=3' \
-          --update-env-vars="APP_ENV=production,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION}" \
+          --update-env-vars="APP_ENV=production,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION},GEMINI_TIMEOUT_SECONDS=90,GEMINI_MAX_RETRIES=1,PIPELINE_STALE_AFTER_SECONDS=180" \
           --labels="managed-by=cloud-build,commit-sha=$COMMIT_SHA" \
           --quiet
         # No invoker-IAM flags: new services stay private; existing IAM is preserved.

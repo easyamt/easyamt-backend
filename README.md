@@ -430,8 +430,8 @@ GOOGLE_GENAI_USE_VERTEXAI=true
 GOOGLE_CLOUD_PROJECT=gen-lang-client-0222987100
 GOOGLE_CLOUD_LOCATION=eu
 GEMINI_MODEL=gemini-3.8-flash
-GEMINI_TIMEOUT_SECONDS=60
-GEMINI_MAX_RETRIES=2
+GEMINI_TIMEOUT_SECONDS=90
+GEMINI_MAX_RETRIES=1
 MAX_UPLOAD_BYTES=5242880
 MAX_PAGES=8
 MIN_CHARS_PER_PAGE_DIGITAL=50
@@ -440,7 +440,7 @@ EVIDENCE_FUZZY_THRESHOLD=90
 DAILY_ANALYSES_PER_USER=5
 DAILY_ANALYSES_GLOBAL=200
 MAX_CONCURRENT_JOBS=2
-PIPELINE_STALE_AFTER_SECONDS=300
+PIPELINE_STALE_AFTER_SECONDS=180
 ```
 
 `DATABASE_URL` uses SQLAlchemy's `postgresql+psycopg` driver prefix and `sslmode=require`. Percent-encode only the password component when it contains reserved characters such as `@`, `:`, `/`, `#` or `%`. Encoding the entire URL breaks its structure. To generate that setting without placing the password in shell history or printing it:
@@ -470,7 +470,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Local database environment setup failed.' }
 
 The script is saved before execution so Python can read interactive prompts from the terminal; piping a script into `python -` would consume its standard input. The temporary source file contains no password; only the ignored `.env` receives the resulting URL.
 
-The remaining settings retain the architecture's existing defaults: 5 MiB/eight-page input, digital-text threshold of 50 characters per page, 150 DPI rendering, evidence matching threshold 90, daily limits of five per user/200 globally, two concurrent jobs and a 300-second stale-job threshold. They configure the implemented source pipeline; verify them on the actual deployed revision. `DEFAULT_OUTPUT_LANGUAGE` accepts `en`, `de` or `es`. `CORS_ORIGINS` is a comma-separated list of exact origins, including scheme and port, with no path or trailing slash.
+The remaining settings retain the architecture's existing defaults: 5 MiB/eight-page input, digital-text threshold of 50 characters per page, 150 DPI rendering, evidence matching threshold 90, daily limits of five per user/200 globally, two concurrent jobs and a 180-second stale-job threshold. They configure the implemented source pipeline; verify them on the actual deployed revision. `DEFAULT_OUTPUT_LANGUAGE` accepts `en`, `de` or `es`. `CORS_ORIGINS` is a comma-separated list of exact origins, including scheme and port, with no path or trailing slash.
 
 For local Vertex development, Google CLI login and Application Default Credentials are separate:
 
@@ -755,8 +755,8 @@ $RuntimeFlags = @{
         GOOGLE_CLOUD_PROJECT = $ProjectId
         GOOGLE_CLOUD_LOCATION = $VertexLocation
         GEMINI_MODEL = $GeminiModel
-        GEMINI_TIMEOUT_SECONDS = '60'
-        GEMINI_MAX_RETRIES = '2'
+        GEMINI_TIMEOUT_SECONDS = '90'
+        GEMINI_MAX_RETRIES = '1'
         MAX_UPLOAD_BYTES = '5242880'
         MAX_PAGES = '8'
         MIN_CHARS_PER_PAGE_DIGITAL = '50'
@@ -765,7 +765,7 @@ $RuntimeFlags = @{
         DAILY_ANALYSES_PER_USER = '5'
         DAILY_ANALYSES_GLOBAL = '200'
         MAX_CONCURRENT_JOBS = '2'
-        PIPELINE_STALE_AFTER_SECONDS = '300'
+        PIPELINE_STALE_AFTER_SECONDS = '180'
     }
     '--update-secrets' = @{
         DATABASE_URL = "easyamt-database-url:$DatabaseSecretVersion"
@@ -1155,3 +1155,9 @@ Cloud Run and Artifact Registry use `europe-west3`. Gemini 3.8 Flash inference u
 - [Cloud Run deployment](docs/cloud-run.md)
 - [Database review](docs/database-review.md)
 - [Database catalog snapshot](docs/database-inspection.json)
+
+### Analysis latency and diagnostics
+
+The default request timeout is 90 seconds with one transient retry. The entire analysis job shares a 180-second budget (`PIPELINE_STALE_AFTER_SECONDS`), including PDF extraction, request attempts, backoff, the optional schema repair and subsequent stages. Each request timeout is capped by the remaining budget. SDK retries and automatic continuation are disabled; the maximum is three calls when a transient retry and schema repair are both needed. A late response is rejected with `analysis_timeout`. The deadline is cooperative; it cannot cancel remote processing or interrupt a blocking local operation.
+
+Application logging uses `LOG_LEVEL=INFO` without enabling verbose SDK/HTTP logs. Each `vertex_attempt` event records a random operation ID shared by its attempts, model/location/prompt version, actual attempt number, repair flag, elapsed time, applied timeout, outcome, HTTP status when known, exception class and available token count. PDF text, model output, exception messages, provider bodies and tracebacks are excluded. These diagnostics distinguish provider errors from timeouts without changing public error codes. `GEMINI_TIMEOUT_SECONDS` and `GEMINI_MAX_RETRIES` also configure chat; the 180-second job budget applies to document analysis.
