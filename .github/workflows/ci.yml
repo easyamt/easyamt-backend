@@ -1,10 +1,26 @@
-name: Backend scaffold
+name: Backend checks
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.11
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: easyamt-test-only
+          POSTGRES_DB: easyamt_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      INTEGRATION_DATABASE_URL: postgresql+psycopg://postgres:easyamt-test-only@localhost:5432/easyamt_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -12,5 +28,6 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt
       - run: python -m compileall -q app
-      - run: python -m pytest
+      - run: python -m coverage run -m pytest
+      - run: python -m coverage report
       - run: docker build -t easyamt-backend:ci .

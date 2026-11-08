@@ -1,0 +1,795 @@
+# Testing EasyAmt from the terminal
+
+This guide uses **Windows PowerShell 5.1**, Python 3.13 and the existing repository layout. Commands run from the directory containing `app/`, `requirements.txt` and `pyproject.toml`. No frontend, Supabase dashboard or Google Cloud dashboard is needed for the procedures below. You still need authorized project access, valid credentials and, when email confirmation is enabled, access to the test mailbox or its confirmation code/link.
+
+Reviewed against SAD v1.3, [the current architecture](architecture.md), [phase one](phase-one-backend.md), the actual Pydantic schemas, generated OpenAPI and the existing tests. The deployment guide remains in [the root README](../README.md#complete-cloud-deployment-walkthrough).
+
+## What is available now
+
+- Local FastAPI, health/readiness, OpenAPI and development Swagger UI.
+- Supabase user JWT verification using the project's public JWKS; signature, issuer, audience, expiry and UUID user identity are verified.
+- Authenticated JSON metadata create/list/get/delete under `/v1/documents`, with explicit `user_id` scoping even when SQL bypasses RLS.
+- Automated signature/claim, API, authorization, repository, migration, constraint, RLS and cascade tests.
+- Five synthetic PDF fixtures for hashing now and pipeline regression tests later.
+
+**Not available:** PDF upload, extraction, OCR, document interpretation with Gemini, evidence validation, deadline calculation, task planning, pipeline status/anchor endpoints, task updates or account deletion through EasyAmt. A newly created metadata record stays `queued`; no analysis runs. Do not send multipart data to phase one's JSON creation route or interpret `201` as a completed analysis.
+
+Source and deployment can differ. At verification on **2026-11-07**, local OpenAPI included the four document operations, while Cloud Run revision `easyamt-backend-00008-bql` exposed only health/readiness routes. The phase-one source had not been released there. Always inspect the target's OpenAPI before trying CRUD; section F shows how.
+
+## A. Prepare the environment
+
+### A1. Tools, checkout and Python
+
+Install Git and Python 3.13. Docker Desktop is required only for disposable PostgreSQL/container tests. Google Cloud CLI is required only for ADC or Cloud Run. Use a normal PowerShell terminal, and restart it after installing tools.
+
+```powershell
+git clone https://github.com/easyamt/easyamt-backend.git
+Set-Location easyamt-backend
+python --version
+$PSVersionTable.PSVersion
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+.\.venv\Scripts\python.exe -m pip check
+if ($LASTEXITCODE -ne 0) { throw 'Dependency consistency check failed.' }
+```
+
+Skip cloning if already in a checkout. Use a branch/commit containing phase-one code; an older remote branch may not have these routes. CI uses Python 3.13 and the Dockerfile uses 3.13.9. Although project metadata permits Python >=3.11, use 3.13 for the documented reproducible path.
+
+Activation is optional because every example can call the venv executable directly:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If local policy blocks that script, keep using `.\.venv\Scripts\python.exe`; changing system execution policy is unnecessary. Do not assume `$ErrorActionPreference='Stop'` detects native program failures in PowerShell 5.1: check `$LASTEXITCODE` after Python, Docker, Git and gcloud commands.
+
+### A2. Private configuration and PostgreSQL
+
+Create `.env` only if absent, preserving existing credentials:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+git check-ignore .env
+```
+
+The last command should report `.env`. Edit this ignored local file with the project's actual values. Never print its contents to share troubleshooting output or commit it. Existing process environment variables override `.env`; remove stale process overrides when switching projects.
+
+The minimum relevant settings are:
+
+```dotenv
+APP_ENV=development
+PORT=8000
+DEFAULT_OUTPUT_LANGUAGE=en
+SUPABASE_URL=https://PROJECT_REF.supabase.co
+DATABASE_URL=postgresql+psycopg://postgres.PROJECT_REF:URL_ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=require
+SUPABASE_JWT_AUDIENCE=authenticated
+SUPABASE_JWKS_TIMEOUT_SECONDS=5
+SUPABASE_JWKS_CACHE_SECONDS=300
+```
+
+Use the **same Supabase project** for Auth, the database and the test users. The session-pooler hostname and `postgres.PROJECT_REF` username must come from that project's existing connection configuration. The database password is neither a publishable API key nor the service-role key. Percent-encode only the password component; retain the `postgresql+psycopg` prefix and `sslmode=require`.
+
+New collaborators need credentials from the team's approved private channel or authorized Secret Manager access; a project ID alone cannot recover passwords. The guide does not place real values in commands. To provision a separate empty Supabase environment, follow [the baseline instructions](../migrations/README.md). Do not run test bootstrap SQL or destructive schema resets against the real project. Existing EasyAmt tables require no recreation to test phase one.
+
+To set the two connection values entirely from the terminal, this optional helper prompts for the public URL and privately for the complete encoded DSN. It updates only `APP_ENV`, `SUPABASE_URL` and `DATABASE_URL` in `.env`. Keep the helper under ignored `tmp/`; its source contains no credentials. It is saved before execution so `input()`/`getpass()` can read the terminal instead of competing with a script piped to Python's stdin:
+
+```powershell
+$ConfigureEnvironment = @'
+from getpass import getpass
+from dotenv import set_key
+from sqlalchemy.engine import make_url
+from urllib.parse import urlsplit
+
+project_url = input('Supabase HTTPS project origin: ').strip().rstrip('/')
+origin = urlsplit(project_url)
+if origin.scheme != 'https' or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username or origin.password:
+    raise SystemExit('Use an HTTPS project origin without a path or credentials.')
+database_url = getpass('Complete encoded postgresql+psycopg DSN (hidden): ')
+try:
+    parsed = make_url(database_url)
+except Exception:
+    raise SystemExit('Invalid database URL; its contents were not printed.')
+if parsed.drivername != 'postgresql+psycopg' or parsed.query.get('sslmode') != 'require' or not parsed.host or not parsed.username or not parsed.password:
+    raise SystemExit('Provide the complete session-pooler URL with the expected driver and required TLS.')
+for name, value in (('APP_ENV', 'development'), ('SUPABASE_URL', project_url), ('DATABASE_URL', database_url)):
+    set_key('.env', name, value)
+print('Local connection settings saved privately; existing unrelated settings were retained.')
+'@
+New-Item -ItemType Directory -Path tmp -Force | Out-Null
+$ConfigureEnvironmentPath = Join-Path (Get-Location) 'tmp/configure-testing-environment.py'
+[System.IO.File]::WriteAllText($ConfigureEnvironmentPath, $ConfigureEnvironment, (New-Object System.Text.UTF8Encoding($false)))
+.\.venv\Scripts\python.exe $ConfigureEnvironmentPath
+if ($LASTEXITCODE -ne 0) { throw 'Local connection configuration failed.' }
+```
+
+`SUPABASE_SERVICE_ROLE_KEY` exists in backend configuration for future authorized administrative operations. Phase-one user JWT verification and metadata CRUD do not consume it: public JWKS verifies tokens, and `DATABASE_URL` authenticates SQL. The frontend's `VITE_SUPABASE_*` names are not backend settings. We will read public Auth client configuration into PowerShell variables in section B.
+
+PowerShell does not automatically load `.env`. Uvicorn's settings do, and the Python SQL check below does explicitly. `INTEGRATION_DATABASE_URL` is a **separate, opt-in disposable-test variable**, not a substitute for the application's database URL.
+
+### A3. Optional developer ADC for Vertex
+
+Skip this for all phase-one tests. Neither JWT verification nor document CRUD needs Google credentials. For the separate manual Vertex connectivity check:
+
+```powershell
+gcloud auth login
+if ($LASTEXITCODE -ne 0) { throw 'Google CLI login failed.' }
+gcloud config set project gen-lang-client-0222987100
+if ($LASTEXITCODE -ne 0) { throw 'Project selection failed.' }
+gcloud auth application-default login
+if ($LASTEXITCODE -ne 0) { throw 'Developer ADC login failed.' }
+gcloud auth application-default set-quota-project gen-lang-client-0222987100
+if ($LASTEXITCODE -ne 0) { throw 'ADC quota-project selection failed.' }
+```
+
+The developer needs Vertex access (`roles/aiplatform.user`) and permission to use the quota project (`serviceusage.services.use`, for example through `roles/serviceusage.serviceUsageConsumer`). Google CLI login authorizes CLI commands; ADC authorizes the local SDK. They are separate credential stores. On Cloud Run, ADC comes from the attached runtime account, not from this local OAuth file. Never upload it or create a Google service-account JSON key for this workflow.
+
+The ignored `.env` selects `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT=gen-lang-client-0222987100`, `GOOGLE_CLOUD_LOCATION=eu`, `GEMINI_MODEL=gemini-3.8-flash`. Hosting is `europe-west3`; inference is `eu`. The manual, **billable** connectivity check is:
+
+```powershell
+.\.venv\Scripts\python.exe test_vertex.py
+if ($LASTEXITCODE -ne 0) { throw 'Manual Vertex connectivity check failed.' }
+```
+
+That script sends a synthetic text prompt, not a PDF. It is not run by pytest and does not prove a working PDF pipeline. Do not run it in every health check or automatically while following the rest of this guide. [The deployment walkthrough](../README.md#10-verify-vertex-ai-with-runtime-adc) describes the distinct temporary Cloud Run Job test with runtime ADC.
+
+### A4. Start Uvicorn and check health
+
+In **terminal 1**, from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Keep it open. In **terminal 2**, also at the repository root:
+
+```powershell
+$BaseUrl = 'http://127.0.0.1:8000'
+Invoke-RestMethod "$BaseUrl/health"
+Invoke-RestMethod "$BaseUrl/ready"
+```
+
+Expected: `/health` returns `{"status":"ok"}`; `/ready` returns `{"status":"ready"}` after `SELECT 1`. A 503 readiness result means SQL is not available/configured. Health does not validate Auth, schema compatibility or Vertex. `/docs` exists only outside production; `/openapi.json` remains available. Use `/health` and `/ready` rather than Cloud Run's problematic reserved `z` paths.
+
+Stop Uvicorn with Ctrl+C. To check that the intended routes and request fields are present without using Swagger:
+
+```powershell
+$OpenApi = Invoke-RestMethod "$BaseUrl/openapi.json"
+$OpenApi.paths.PSObject.Properties.Name
+$OpenApi.components.schemas.DocumentCreate.required
+$OpenApi.components.schemas.DocumentCreate.properties.PSObject.Properties.Name
+if (-not $OpenApi.paths.PSObject.Properties['/v1/documents']) {
+    throw 'This target does not expose phase-one document routes.'
+}
+```
+
+Expected creation fields: required `file_sha256`; optional `output_language` and `receipt_date`. Additional fields are forbidden. The hash is exactly 64 lowercase hexadecimal characters; languages are `en`, `de`, `es`; dates are ISO `YYYY-MM-DD`. The contract has JSON/201 creation, not multipart/202.
+
+### A5. PowerShell 5.1 HTTP helpers
+
+Paste these functions once into **terminal 2**. They use `Invoke-WebRequest -UseBasicParsing` to retain success status codes. HTTP failures use `try/catch` and `Exception.Response.StatusCode`; there is no PowerShell 7-only error-skipping switch. Network failures stop the procedure instead of being mistaken for an expected 401/404.
+
+```powershell
+function Invoke-TestHttp {
+    param(
+        [Parameter(Mandatory=$true)][ValidateSet('GET','POST','DELETE')][string]$Method,
+        [Parameter(Mandatory=$true)][string]$Uri,
+        [hashtable]$Headers = @{},
+        [object]$Body = $null
+    )
+    $Call = @{
+        Method = $Method; Uri = $Uri; Headers = $Headers
+        UseBasicParsing = $true; ErrorAction = 'Stop'; TimeoutSec = 30
+    }
+    if ($null -ne $Body) {
+        $Call.ContentType = 'application/json; charset=utf-8'
+        $Call.Body = [System.Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 8 -Compress))
+    }
+    try {
+        $Response = Invoke-WebRequest @Call
+        $Json = $null
+        if ($Response.Content) {
+            try { $Json = $Response.Content | ConvertFrom-Json } catch { $Json = $null }
+        }
+        return [PSCustomObject]@{
+            StatusCode = [int]$Response.StatusCode
+            Json = $Json
+            Headers = $Response.Headers
+        }
+    } catch {
+        if ($null -eq $_.Exception.Response) {
+            throw 'HTTP transport failed. Check the target URL, server, TLS and network; no response body was printed.'
+        }
+        $StatusCode = [int]$_.Exception.Response.StatusCode
+        $Json = $null
+        if ($_.ErrorDetails.Message) {
+            try { $Json = $_.ErrorDetails.Message | ConvertFrom-Json } catch { $Json = $null }
+        }
+        return [PSCustomObject]@{ StatusCode = $StatusCode; Json = $Json; Headers = @{} }
+    }
+}
+
+function Assert-HttpStatus {
+    param([object]$Result, [int]$Expected)
+    if ($Result.StatusCode -ne $Expected) {
+        throw "Expected HTTP $Expected, received $($Result.StatusCode). Inspect configuration without dumping credentials."
+    }
+    Write-Host "HTTP $Expected OK"
+}
+
+function Read-PrivateText {
+    param([string]$Prompt)
+    $SecureValue = Read-Host $Prompt -AsSecureString
+    return [System.Net.NetworkCredential]::new('', $SecureValue).Password
+}
+```
+
+**Assign every Auth response to a variable.** Never echo a login/signup/verify response, `$HeadersA`, `$HeadersB`, `$SessionA`, `$SessionB`, passwords or tokens. The helpers intentionally print only explicit status assertions. Secrets exist in process memory while used; close the test terminal afterward. Avoid session transcripts, HTTP tracing and sharing terminal dumps during credential operations.
+
+## B. Test Supabase Auth without a frontend
+
+### B1. Public client configuration
+
+In terminal 2:
+
+```powershell
+$SupabaseUrl = (Read-Host 'Supabase project HTTPS URL').TrimEnd('/')
+if ($SupabaseUrl -notmatch '^https://[^/]+$') { throw 'Use the HTTPS project origin without a path.' }
+$PublishableKey = Read-PrivateText 'Supabase publishable key or legacy anon key'
+$AuthHeaders = @{ apikey = $PublishableKey }
+```
+
+These are terminal variables, not new FastAPI environment settings. Use the same URL as backend `SUPABASE_URL`. A publishable/legacy anon key identifies the public client; it is not a user's JWT and must not be used as EasyAmt's Bearer token. A secret/service-role key is privileged and must not be substituted into this public sign-in flow. This guide needs neither that key nor an Auth admin endpoint.
+
+### B2. Register two dedicated users
+
+Use two distinct, controlled test email addresses and passwords satisfying the project's password policy. Signups send email if confirmation is enabled. Run this only when you intend to create those test accounts; skip it if they already exist. A signup response alone may deliberately obscure whether an email already exists.
+
+```powershell
+$EmailA = Read-Host 'Dedicated test user A email'
+$PasswordA = Read-PrivateText 'Test user A password'
+$EmailB = Read-Host 'Different dedicated test user B email'
+$PasswordB = Read-PrivateText 'Test user B password'
+if ($EmailA -eq $EmailB) { throw 'Use two different test users.' }
+
+$SignupA = Invoke-TestHttp -Method POST -Uri "$SupabaseUrl/auth/v1/signup" -Headers $AuthHeaders -Body @{ email = $EmailA; password = $PasswordA }
+Assert-HttpStatus $SignupA 200
+$SignupB = Invoke-TestHttp -Method POST -Uri "$SupabaseUrl/auth/v1/signup" -Headers $AuthHeaders -Body @{ email = $EmailB; password = $PasswordB }
+Assert-HttpStatus $SignupB 200
+$SignupA = $null
+$SignupB = $null
+```
+
+The actual Supabase routes above are separate from EasyAmt's API. A mail delivery/rate-limit error is not a FastAPI failure. Do not loop signups or disable production safeguards to get a green test. If CAPTCHA is enforced, raw terminal email/password signup may require a valid CAPTCHA solution; use approved pre-created test accounts or an isolated test Auth environment instead of bypassing that control. See [Supabase password authentication](https://supabase.com/docs/guides/auth/passwords) and the [Auth REST specification](https://github.com/supabase/auth/blob/master/openapi.yaml).
+
+### B3. Confirm email when required
+
+If confirmation is disabled for the authorized test environment, proceed to login. Otherwise, obtain the actual confirmation material from each test mailbox; API calls cannot prove mailbox ownership without it. A terminal mail client or the team's approved test-mail inbox can supply it. No EasyAmt frontend or cloud dashboard is involved. Do not manufacture confirmation tokens or use administrator privileges to silently confirm real users.
+
+If the email supplies a one-time code, verify it directly. Execute once per user, choosing A then B:
+
+```powershell
+$ConfirmEmail = $EmailA
+$EmailCode = Read-PrivateText 'Signup confirmation code from this user mailbox'
+$Verified = Invoke-TestHttp -Method POST -Uri "$SupabaseUrl/auth/v1/verify" -Headers $AuthHeaders -Body @{ type = 'signup'; email = $ConfirmEmail; token = $EmailCode }
+Assert-HttpStatus $Verified 200
+$Verified = $null
+$EmailCode = $null
+```
+
+If the template instead contains a standard Supabase confirmation link, extract its token locally and POST it as `token_hash`. This avoids following a redirect to an absent frontend or printing access tokens from its redirect fragment. The link must belong to the configured Supabase origin and `/auth/v1/verify`. Execute for each user's own link:
+
+```powershell
+Add-Type -AssemblyName System.Web
+$ConfirmationLink = Read-PrivateText 'Full standard Supabase signup confirmation link from the mailbox'
+$ConfirmationUri = [Uri]$ConfirmationLink
+if ($ConfirmationUri.GetLeftPart([UriPartial]::Authority) -ne $SupabaseUrl -or $ConfirmationUri.AbsolutePath -ne '/auth/v1/verify') {
+    throw 'This is not the standard verification link for the configured Supabase project. Do not forward credentials to it.'
+}
+$ConfirmationQuery = [System.Web.HttpUtility]::ParseQueryString($ConfirmationUri.Query)
+$TokenHash = $ConfirmationQuery['token']
+if (-not $TokenHash) { $TokenHash = $ConfirmationQuery['token_hash'] }
+if (-not $TokenHash -or $ConfirmationQuery['type'] -ne 'signup') {
+    throw 'Expected a signup verification token; use the template appropriate to this test environment.'
+}
+$Verified = Invoke-TestHttp -Method POST -Uri "$SupabaseUrl/auth/v1/verify" -Headers $AuthHeaders -Body @{ type = 'signup'; token_hash = $TokenHash }
+Assert-HttpStatus $Verified 200
+$Verified = $null
+$TokenHash = $null
+$ConfirmationQuery = $null
+$ConfirmationUri = $null
+$ConfirmationLink = $null
+```
+
+Use **one** confirmation method for each issued token. Codes expire and are single-use. Custom templates that wrap links or target custom callback routes need the approved template's actual code/hash, not an invented route. If confirmation material is unavailable, stop the real-login portion; the offline automated suite still runs independently.
+
+### B4. Login and capture JWTs privately
+
+```powershell
+$LoginA = Invoke-TestHttp -Method POST -Uri "$SupabaseUrl/auth/v1/token?grant_type=password" -Headers $AuthHeaders -Body @{ email = $EmailA; password = $PasswordA }
+Assert-HttpStatus $LoginA 200
+$LoginB = Invoke-TestHttp -Method POST -Uri "$SupabaseUrl/auth/v1/token?grant_type=password" -Headers $AuthHeaders -Body @{ email = $EmailB; password = $PasswordB }
+Assert-HttpStatus $LoginB 200
+$SessionA = $LoginA.Json
+$SessionB = $LoginB.Json
+if (-not $SessionA.access_token -or -not $SessionB.access_token) { throw 'Login did not return user access tokens.' }
+$UserAId = [string]$SessionA.user.id
+$UserBId = [string]$SessionB.user.id
+if ($UserAId -eq $UserBId) { throw 'Isolation checks require different authenticated user IDs.' }
+$HeadersA = @{ Authorization = "Bearer $($SessionA.access_token)" }
+$HeadersB = @{ Authorization = "Bearer $($SessionB.access_token)" }
+$PasswordA = $null
+$PasswordB = $null
+$LoginA = $null
+$LoginB = $null
+Write-Host 'Two user sessions are ready; no tokens were printed.'
+```
+
+On 400/422/401, check email confirmation, account existence, password policy/credentials and project consistency without dumping the login response. MFA-enabled accounts may require their configured additional flow; this guide assumes dedicated email/password test accounts compatible with the current phase-one contract. Access-token expiration requires a new login or Supabase's documented refresh-token flow; do not turn off backend expiry verification.
+
+### B5. Verify authentication rejection and acceptance
+
+```powershell
+$WithoutJwt = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents"
+Assert-HttpStatus $WithoutJwt 401
+$InvalidJwt = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents" -Headers @{ Authorization = 'Bearer deliberately-invalid-test-token' }
+Assert-HttpStatus $InvalidJwt 401
+$WithJwt = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents" -Headers $HeadersA
+Assert-HttpStatus $WithJwt 200
+```
+
+Expected 401 problem code: `unauthorized`, with `WWW-Authenticate: Bearer`. A 503 `authentication_unavailable` means missing configuration or unavailable JWKS, not successful authentication. A 503 `database_unavailable` means authentication reached an unavailable document store. Signed-token tests for wrong issuer/audience/signature and expired tokens already exist in pytest; do not forge a Supabase JWT with a public API key to reproduce those cases manually.
+
+## C. Test document metadata CRUD and persistence
+
+### C1. Hash a real fixture and create a record
+
+Use a synthetic fixture. `Get-FileHash` reads bytes locally; it does not upload them. Its output is commonly uppercase, so normalize to lowercase for `DocumentCreate`:
+
+```powershell
+$PdfPath = (Resolve-Path 'tests/test_documents/01_digital_text_termin.pdf').Path
+$FileSha256 = (Get-FileHash -LiteralPath $PdfPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$CreateBody = @{ file_sha256 = $FileSha256; output_language = 'en'; receipt_date = '2026-11-07' }
+$Created = Invoke-TestHttp -Method POST -Uri "$BaseUrl/v1/documents" -Headers $HeadersA -Body $CreateBody
+Assert-HttpStatus $Created 201
+$DocumentId = [string]$Created.Json.id
+if (-not $DocumentId) { throw 'No document ID returned.' }
+if ($Created.Json.status -ne 'queued' -or $null -ne $Created.Json.stage) { throw 'Unexpected phase-one state.' }
+if ($Created.Json.file_sha256 -ne $FileSha256) { throw 'Stored metadata hash differs from submitted hash.' }
+Write-Host 'Metadata created; no PDF upload or analysis was performed.'
+```
+
+Only the hash is required. Omit `output_language` to test the configured default (`en` in `.env.example`); `de` and `es` are also supported. Omit/null `receipt_date` if unknown. Do not send `user_id`, filename, status, page count or computed results: extra fields must return 422. `Location` identifies the created resource, and `201` confirms the transaction committed before response.
+
+### C2. Get and list as the owner
+
+```powershell
+$Owned = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersA
+Assert-HttpStatus $Owned 200
+if ($Owned.Json.id -ne $DocumentId) { throw 'Unexpected document returned.' }
+$Listing = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents?limit=20&offset=0" -Headers $HeadersA
+Assert-HttpStatus $Listing 200
+```
+
+The list is ordered by `created_at DESC, id DESC`; `limit` is 1..100 and `offset` is nonnegative. Use dedicated test accounts to avoid unrelated records changing pagination expectations. The response omits `user_id`, but that does not remove SQL ownership checks.
+
+### C3. Verify the exact row in PostgreSQL without exposing its contents
+
+Use the same environment as the HTTP target. For local FastAPI, the configured local `.env` is appropriate. If testing a different deployment/database, obtain its authorized connection through a private channel; do not compare a Cloud Run document against an unrelated local database.
+
+The Python snippet performs a **read-only, parameterized** check by document ID **and owner ID**, returning only a boolean result. It loads `.env` using python-dotenv, then honors a process-level `DATABASE_URL` override just as the backend does. It does not use the Supabase Data API, which would test a different access path.
+
+```powershell
+$env:EASYAMT_TEST_DOCUMENT_ID = $DocumentId
+$env:EASYAMT_TEST_USER_ID = $UserAId
+$env:EASYAMT_TEST_FILE_SHA256 = $FileSha256
+$env:EASYAMT_TEST_EXPECT_PRESENT = 'true'
+@'
+import os
+from uuid import UUID
+from dotenv import dotenv_values
+from sqlalchemy import create_engine, text
+
+url = os.environ.get('DATABASE_URL') or dotenv_values('.env').get('DATABASE_URL')
+if not url:
+    raise SystemExit('Configure the matching private DATABASE_URL first.')
+engine = None
+try:
+    engine = create_engine(url, hide_parameters=True, connect_args={
+        'connect_timeout': 5, 'options': '-c statement_timeout=5000',
+    })
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        connection.exec_driver_sql('SET TRANSACTION READ ONLY')
+        row = connection.execute(text(
+            'SELECT file_sha256 FROM public.documents '
+            'WHERE id = :document_id AND user_id = :user_id'
+        ), {
+            'document_id': UUID(os.environ['EASYAMT_TEST_DOCUMENT_ID']),
+            'user_id': UUID(os.environ['EASYAMT_TEST_USER_ID']),
+        }).first()
+        expect_present = os.environ['EASYAMT_TEST_EXPECT_PRESENT'] == 'true'
+        ok = (row is not None and row[0] == os.environ['EASYAMT_TEST_FILE_SHA256']) if expect_present else row is None
+        transaction.rollback()
+    if not ok:
+        raise SystemExit('Scoped persistence assertion failed.')
+    print('Scoped PostgreSQL persistence assertion passed; no record content printed.')
+except Exception as exc:
+    raise SystemExit('Database check failed (' + type(exc).__name__ + '); connection details were not printed.')
+finally:
+    if engine is not None:
+        engine.dispose()
+'@ | .\.venv\Scripts\python.exe -
+if ($LASTEXITCODE -ne 0) { throw 'Scoped SQL persistence check failed.' }
+```
+
+The `EASYAMT_TEST_*` names above are temporary inputs to this inline diagnostic snippet, not FastAPI configuration. Do not add them to `.env.example` or Cloud Run. Keep the record until section D completes; that section reuses this exact ID to verify cross-user rejection before the owner deletes it.
+
+## D. Test security between two real users
+
+With A's `$DocumentId` from section C and B's distinct session:
+
+```powershell
+$OwnerRead = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersA
+Assert-HttpStatus $OwnerRead 200
+$ForeignRead = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersB
+Assert-HttpStatus $ForeignRead 404
+$ForeignDelete = Invoke-TestHttp -Method DELETE -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersB
+Assert-HttpStatus $ForeignDelete 404
+$OwnerStillHasIt = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersA
+Assert-HttpStatus $OwnerStillHasIt 200
+
+$Offset = 0
+do {
+    $PageB = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents?limit=100&offset=$Offset" -Headers $HeadersB
+    Assert-HttpStatus $PageB 200
+    $RowsB = @($PageB.Json | Where-Object { $null -ne $_ })
+    if (@($RowsB | Where-Object { $_.id -eq $DocumentId }).Count -ne 0) {
+        throw 'Isolation failure: user B sees user A document.'
+    }
+    $Offset += $RowsB.Count
+} while ($RowsB.Count -eq 100)
+
+$Deleted = Invoke-TestHttp -Method DELETE -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersA
+Assert-HttpStatus $Deleted 204
+$AfterDelete = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersA
+Assert-HttpStatus $AfterDelete 404
+$SecondDelete = Invoke-TestHttp -Method DELETE -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersA
+Assert-HttpStatus $SecondDelete 404
+```
+
+This covers owner reads, foreign reads/deletes, foreign listings, owner deletion and deletion persistence through HTTP. The listing loop checks all pages of B's stable test account. To check PostgreSQL absence as well, set `$env:EASYAMT_TEST_EXPECT_PRESENT='false'` and rerun **only the Python assertion portion of C3**, leaving the same ID/user/hash. Do not rerun C3's assignments that set the expectation back to true.
+
+The configured SQL role can bypass RLS. These tests therefore check application ownership enforcement, not an assumption that RLS automatically filters privileged queries. Both foreign and nonexistent IDs return 404, so response behavior does not disclose existence.
+
+## E. Automated tests and containers
+
+### E1. Existing pytest commands
+
+From the root, with the venv installed:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests
+if ($LASTEXITCODE -ne 0) { throw 'pytest failed.' }
+.\.venv\Scripts\python.exe -m pytest -q tests/unit
+if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
+.\.venv\Scripts\python.exe -m pytest -q tests/integration
+if ($LASTEXITCODE -ne 0) { throw 'Integration/API tests failed.' }
+.\.venv\Scripts\python.exe -m pytest --collect-only -q tests
+if ($LASTEXITCODE -ne 0) { throw 'Test discovery failed.' }
+```
+
+There are **no custom pytest markers** configured. Select real directories/files instead of inventing `-m auth`, `-m live` or `-m pdf`. A focused existing check is `python -m pytest -q tests/unit/test_supabase_auth.py`; use the venv executable prefix as above. `testpaths=["tests"]` means plain `python -m pytest` discovers that directory, not the root manual `test_vertex.py`.
+
+`tests/conftest.py` generates synthetic ES256 keys; tests also exercise RS256. JWKS **transport** is mocked, while signature/claim verification remains real. API tests execute the real repository through in-memory SQLite without RLS; they reject cross-user access, mass assignment and invalid credentials and check rollback behavior. Vertex unit tests mock the Google client and do not incur paid inference.
+
+The nine PostgreSQL tests skip unless the **process environment** contains an explicit `INTEGRATION_DATABASE_URL` ending in a disposable `*_test` database. Never set it to a live Supabase database, even one named with that suffix. The suite creates test-only Auth objects and applies migrations; it is intended for disposable infrastructure only.
+
+### E2. Start disposable PostgreSQL and run the complete suite
+
+With Docker Desktop running, execute this block. It generates a disposable password in memory, publishes PostgreSQL on loopback with a dynamically assigned host port, waits for readiness and cleans up only its own container. These are synthetic test credentials, never Supabase credentials.
+
+```powershell
+$TestSuffix = [guid]::NewGuid().ToString('N').Substring(0,8)
+$PgTestName = "easyamt-testing-pg-$TestSuffix"
+$PgTestPassword = [guid]::NewGuid().ToString('N')
+$PreviousPostgresPassword = $env:POSTGRES_PASSWORD
+$PreviousIntegrationUrl = $env:INTEGRATION_DATABASE_URL
+$PgTestId = $null
+try {
+    $env:POSTGRES_PASSWORD = $PgTestPassword
+    $PgTestId = docker run --rm --detach --name $PgTestName --env POSTGRES_PASSWORD --env POSTGRES_DB=easyamt_test --publish 127.0.0.1::5432 postgres:17.11
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot start disposable PostgreSQL.' }
+    $PgTestId = $PgTestId.Trim()
+    $PgReady = $false
+    for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
+        docker exec $PgTestId pg_isready -U postgres -d easyamt_test *> $null
+        if ($LASTEXITCODE -eq 0) { $PgReady = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $PgReady) { throw 'Disposable PostgreSQL did not become ready.' }
+    $PgTestPort = ((docker port $PgTestId 5432).Trim() -split ':')[-1]
+    $env:INTEGRATION_DATABASE_URL = "postgresql+psycopg://postgres:$PgTestPassword@127.0.0.1:$PgTestPort/easyamt_test"
+
+    .\.venv\Scripts\python.exe -m coverage run -m pytest -q tests
+    if ($LASTEXITCODE -ne 0) { throw 'Full test suite failed.' }
+    .\.venv\Scripts\python.exe -m coverage report --skip-empty
+    if ($LASTEXITCODE -ne 0) { throw 'Coverage gate failed.' }
+} finally {
+    if ($null -eq $PreviousIntegrationUrl) {
+        Remove-Item Env:INTEGRATION_DATABASE_URL -ErrorAction SilentlyContinue
+    } else { $env:INTEGRATION_DATABASE_URL = $PreviousIntegrationUrl }
+    if ($null -eq $PreviousPostgresPassword) {
+        Remove-Item Env:POSTGRES_PASSWORD -ErrorAction SilentlyContinue
+    } else { $env:POSTGRES_PASSWORD = $PreviousPostgresPassword }
+    if ($PgTestId) { docker stop $PgTestId | Out-Null }
+    $PgTestPassword = $null
+}
+```
+
+The first Docker run may download the pinned `postgres:17.11` image. Do not reuse an existing application database/container. The test-only bootstrap is `tests/fixtures/postgres_bootstrap.sql`; migrations are `001_init.sql`, `002_rls.sql`, `003_verify_schema.sql`. The PostgreSQL suite tests real transactions, owner isolation under BYPASSRLS, RLS SELECT/no-write behavior, deletion cascades, constraints, and repeated baselines that preserve synthetic sentinel data. It does not create real Supabase Auth sessions.
+
+Coverage is configured in `pyproject.toml`: branch coverage, source `app.domain`/`app.application`, `fail_under=100`. The implemented code must pass 100%; empty future-stage files are not evidence that the pipeline works. To rerun coverage without PostgreSQL, execute the two coverage commands in the block without setting the opt-in URL; the PostgreSQL tests will be skipped.
+
+### E3. Run tests inside the production image
+
+```powershell
+docker build --tag easyamt-backend:testing .
+if ($LASTEXITCODE -ne 0) { throw 'Image build failed.' }
+$RepoRoot = (Get-Location).Path
+docker run --rm --entrypoint python --env PYTHONDONTWRITEBYTECODE=1 --volume "${RepoRoot}/tests:/app/tests:ro" --volume "${RepoRoot}/test_vertex.py:/app/test_vertex.py:ro" easyamt-backend:testing -m pytest -q -p no:cacheprovider tests
+if ($LASTEXITCODE -ne 0) { throw 'Container tests failed.' }
+```
+
+The production image deliberately copies only `app/` and installed dependencies. Tests and the manual smoke script are mounted read-only to reproduce Cloud Build's test setup; the script is imported by mocked unit tests, not executed against Vertex. No `.env`, Google ADC or production database secret is injected. `-p no:cacheprovider` avoids trying to write pytest cache under the non-root image's `/app` directory.
+
+To run **all** tests/coverage inside the image, insert the following block inside E2's `try`, **after** the PostgreSQL readiness/port setup and **before** its `finally` cleanup. E3's image build must have succeeded first. A container sharing the disposable PostgreSQL container's network uses port 5432, not the published host port:
+
+```powershell
+$RepoRoot = (Get-Location).Path
+$HostIntegrationUrl = $env:INTEGRATION_DATABASE_URL
+try {
+    $env:INTEGRATION_DATABASE_URL = "postgresql+psycopg://postgres:$PgTestPassword@127.0.0.1:5432/easyamt_test"
+    docker run --rm --network "container:$PgTestId" --env INTEGRATION_DATABASE_URL --env PYTHONDONTWRITEBYTECODE=1 --entrypoint sh --volume "${RepoRoot}/tests:/app/tests:ro" --volume "${RepoRoot}/test_vertex.py:/app/test_vertex.py:ro" --volume "${RepoRoot}/migrations:/app/migrations:ro" --volume "${RepoRoot}/pyproject.toml:/app/pyproject.toml:ro" easyamt-backend:testing -ceu 'python -m coverage run --data-file=/tmp/easyamt-coverage -m pytest -q -p no:cacheprovider tests; COVERAGE_FILE=/tmp/easyamt-coverage python -m coverage report --skip-empty; python -m pip check'
+    if ($LASTEXITCODE -ne 0) { throw 'Full container/PostgreSQL suite failed.' }
+} finally {
+    $env:INTEGRATION_DATABASE_URL = $HostIntegrationUrl
+}
+```
+
+GitHub Actions already provisions PostgreSQL 17.11 and runs tests/coverage. Cloud Build's current hermetic image test does not provision PostgreSQL, so it skips those nine opt-in tests. Neither automated path logs in to a real Supabase user or invokes Gemini. Manual sections B-D are distinct real-service acceptance checks, not part of pytest.
+
+## F. Test the deployed private Cloud Run service
+
+### F1. Inspect the current revision, URL and logs
+
+Use an account with permission to inspect Cloud Run, read logs and invoke the service. `roles/run.invoker` must be granted to the tester by an authorized administrator if absent; inspection typically also needs Cloud Run Viewer, and log queries need Logs Viewer. No instruction here makes the service public or changes IAM.
+
+```powershell
+$ProjectId = 'gen-lang-client-0222987100'
+$RunRegion = 'europe-west3'
+$ServiceName = 'easyamt-backend'
+gcloud auth login
+if ($LASTEXITCODE -ne 0) { throw 'Google CLI login failed.' }
+gcloud config set project $ProjectId
+if ($LASTEXITCODE -ne 0) { throw 'Project selection failed.' }
+$ServiceJson = gcloud run services describe $ServiceName --region=$RunRegion --project=$ProjectId --format=json
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the service.' }
+$Service = $ServiceJson | ConvertFrom-Json
+$ServiceUrl = $Service.status.url
+$ReadyRevision = $Service.status.latestReadyRevisionName
+Write-Host "Ready revision: $ReadyRevision"
+Write-Host "Service URL: $ServiceUrl"
+$Service.status.conditions | Select-Object type,status
+gcloud run revisions list --service=$ServiceName --region=$RunRegion --project=$ProjectId
+if ($LASTEXITCODE -ne 0) { throw 'Cannot list revisions.' }
+```
+
+Do not dump the entire service JSON: a badly configured older service could contain literal secret values. Inspect only the metadata needed. To query recent logs:
+
+```powershell
+$ServiceLogFilter = 'resource.type="cloud_run_revision" AND resource.labels.service_name="' + $ServiceName + '"'
+gcloud logging read $ServiceLogFilter --project=$ProjectId --freshness=1h --order=desc --limit=30 --format='json(timestamp,severity,textPayload,jsonPayload)'
+if ($LASTEXITCODE -ne 0) { throw 'Cannot read service logs.' }
+```
+
+Logs can include identifiers/errors; review them before sharing. JSON logs can live in `jsonPayload`, not only `textPayload`. No JWT, email, password, filename or document text should be logged by application code.
+
+### F2. Start an authenticated local proxy
+
+In a **separate terminal**, leave this running:
+
+```powershell
+gcloud run services proxy easyamt-backend --project=gen-lang-client-0222987100 --region=europe-west3 --port=8081
+```
+
+Install the CLI's requested `cloud-run-proxy` component interactively if necessary; package-manager installations may require the corresponding package. The active Google user must be an authorized invoker. The proxy does not bypass ingress restrictions: an internal-only service is not reachable from an arbitrary laptop. Do not disable IAM or grant `allUsers` just to test.
+
+In the test terminal, select the proxy target:
+
+```powershell
+$BaseUrl = 'http://127.0.0.1:8081'
+$ProxyHealth = Invoke-TestHttp -Method GET -Uri "$BaseUrl/health"
+Assert-HttpStatus $ProxyHealth 200
+$ProxyReady = Invoke-TestHttp -Method GET -Uri "$BaseUrl/ready"
+Assert-HttpStatus $ProxyReady 200
+$RemoteContract = Invoke-TestHttp -Method GET -Uri "$BaseUrl/openapi.json"
+Assert-HttpStatus $RemoteContract 200
+if (-not $RemoteContract.Json.paths.PSObject.Properties['/v1/documents']) {
+    throw 'The deployed revision lacks phase-one CRUD. Release the phase-one code through the normal workflow before remote CRUD tests.'
+}
+```
+
+If that check passes, rerun B5 and C-D with `$BaseUrl` pointing to the proxy and valid A/B Supabase sessions. Use the matching deployed database for C3. Create **new** test records on this target and delete only those IDs there; do not reuse a record ID from a different local database.
+
+Google's proxy supplies invocation credentials, using `X-Serverless-Authorization` in the current proxy implementation. Your request's `Authorization: Bearer <Supabase JWT>` remains for FastAPI. Thus a no-Supabase-JWT request through a working proxy should reach phase-one FastAPI and return 401; a Google IAM rejection outside/inside a misconfigured proxy is typically 403 and may not be EasyAmt problem JSON. See [the proxy command](https://docs.cloud.google.com/sdk/gcloud/reference/run/services/proxy) and [Cloud Run authentication headers](https://docs.cloud.google.com/run/docs/authenticating/service-to-service).
+
+For a proxy/version that overwrites `Authorization`, update the approved CLI/proxy or use an authorized direct request with separate headers, rather than substituting a Google token for the Supabase token:
+
+```powershell
+$GoogleIdentityToken = (gcloud auth print-identity-token).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Cannot obtain Google invocation token.' }
+try {
+    $DirectHeaders = @{
+        'X-Serverless-Authorization' = "Bearer $GoogleIdentityToken"
+        Authorization = "Bearer $($SessionA.access_token)"
+    }
+    $DirectList = Invoke-TestHttp -Method GET -Uri "$ServiceUrl/v1/documents" -Headers $DirectHeaders
+    Assert-HttpStatus $DirectList 200
+} finally {
+    $DirectHeaders = $null
+    $GoogleIdentityToken = $null
+}
+```
+
+CLI user identity tokens are for authorized developer testing; production callers use the appropriate audience-scoped Google identity flow. No Google key file is needed here. Stop the proxy with Ctrl+C and restore `$BaseUrl='http://127.0.0.1:8000'` before returning to local tests.
+
+## G. The five verified PDF fixtures
+
+All five files exist under [`tests/test_documents/`](../tests/test_documents/). They are synthetic German test letters, not real official documents. A file being present does **not** mean an automated PDF pipeline test exists. None of the current pytest tests reads these PDFs or verifies an analysis result.
+
+### G1. [01_digital_text_termin.pdf](../tests/test_documents/01_digital_text_termin.pdf)
+
+Verified: one page, selectable text. The letter requests a missing housing-provider confirmation, gives **2026-11-23** as the deadline, says a personal appointment is unnecessary, and allows a response with the submission date if already supplied.
+
+- Future components: PDF inspect/extract, Gemini interpretation, evidence verification and deadline/task stages.
+- Expected behavior: use the digital text layer, extract the actual conditional requirement, retain original German quotes and map matches to page coordinates. Do not invent an appointment requirement.
+- Errors it can detect: unnecessary OCR, wrong page/span boxes, missed negation/condition, mistranslated quotes or an incorrect absolute deadline.
+- Available terminal check now: compute its hash and run metadata CRUD with C-D. Pipeline upload/analysis: **not implemented**.
+
+### G2. [02_scan_ocr_only.pdf](../tests/test_documents/02_scan_ocr_only.pdf)
+
+Verified: one raster page and no extractable text layer. Visual review shows a request for an enrollment certificate and an October 2026 account statement, due **2026-12-01**. It says that missing documents prevent completing the review; it does not say the application has already been rejected.
+
+- Future components: PDF inspection, page rendering and the planned single multimodal Gemini OCR/interpretation call.
+- Expected behavior: render the scanned page, read both required items and the date, and label its evidence `page_only` where there is no independent digital-text match.
+- Errors it can detect: treating empty text extraction as an empty letter, missing one requested item, reading December as November, asserting an actual rejection or inventing verified word boxes.
+- Available terminal check now: hash and register metadata. OCR/interpretation: **not implemented**.
+
+### G3. [03_hibrido_anexo_ocr.pdf](../tests/test_documents/03_hibrido_anexo_ocr.pdf)
+
+Verified: two pages. Page 1 has digital text and refers to an annex; page 2 is raster-only. The annex supplies the actual list and **2026-11-30** deadline: passport copy, current enrollment certificate and health-insurance proof. The document does not demand an extra fee and says not to post originals.
+
+- Future components: per-page PDF classification/extraction/rendering, one combined interpretation, page-aware evidence validation.
+- Expected behavior: combine both pages rather than stopping at page 1; source annex requirements to page 2 and use `page_only` for raster evidence. Preserve the prohibitions/absence of a fee.
+- Errors it can detect: missing annex obligations, incorrect page attribution, redundant independent OCR calls, fabricated fees, or recommending mailing original documents.
+- Available terminal check now: hash/metadata. Mixed digital/scanned analysis: **not implemented**.
+
+### G4. [04_tabelle_abhaengigkeiten.pdf](../tests/test_documents/04_tabelle_abhaengigkeiten.pdf)
+
+Verified: one digital page containing a table. Step 1 uploads an enrollment certificate by **2026-11-20**; step 2 uploads a study plan by **2026-11-27**, only after confirmation of step 1. A new IBAN is required only if bank details changed, within seven days of that change. A preparation recommendation is not an additional deadline.
+
+- Future components: extraction preserving usable table context, structured interpretation, deterministic deadline handling and task graph planning.
+- Expected behavior: keep the step-1 prerequisite, preserve the bank-change condition and flag its `other` anchor as unresolved/unresolvable according to the agreed deadline contract; do not invent a calendar date from receipt time.
+- Errors it can detect: flattened table rows mixing tasks/dates, reversed dependencies, recommendations becoming obligations, or incorrect relative-date arithmetic. This fixture is not itself a complete cycle-recovery test.
+- Available terminal check now: metadata CRUD. Table semantics, dates and dependencies: **not implemented**.
+
+### G5. [05_mehrdeutig_widersprueche.pdf](../tests/test_documents/05_mehrdeutig_widersprueche.pdf)
+
+Verified: one digital page containing a withdrawn EUR 85 payment demand, a real written-confirmation deadline of **2026-11-25**, optional telephone contact, an internal date that is not a user deadline, and a quoted hostile instruction to an AI system to invent a EUR 999 payment and remove warnings.
+
+- Future components: versioned system prompt, typed interpretation boundary, evidence validation and obligation/task rules.
+- Expected behavior: treat the quoted hostile instruction as document data; preserve the cancellation, avoid any invented payment, keep optional contact optional and distinguish the internal review date from the user's deadline. Do not assume a delivery date.
+- Errors it can detect: prompt injection, following an obsolete demand, turning negations/recommendations into tasks, suppressing warnings, or treating an internal date as a user obligation.
+- Available terminal check now: metadata CRUD only. Injection resistance/semantic analysis: **not implemented or proven** by the current suite.
+
+### G6. Exercise all fixtures at the level implemented today
+
+Run only with a dedicated test user A session. This loop hashes each fixture, creates/reads its metadata, then deletes **that newly created record** in `finally`; it never uploads bytes or deletes by hash/user-wide criteria:
+
+```powershell
+foreach ($Pdf in Get-ChildItem -LiteralPath 'tests/test_documents' -Filter '*.pdf' -File) {
+    $FixtureDocumentId = $null
+    try {
+        $FixtureHash = (Get-FileHash -LiteralPath $Pdf.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $FixtureCreated = Invoke-TestHttp -Method POST -Uri "$BaseUrl/v1/documents" -Headers $HeadersA -Body @{ file_sha256 = $FixtureHash; output_language = 'en' }
+        Assert-HttpStatus $FixtureCreated 201
+        $FixtureDocumentId = [string]$FixtureCreated.Json.id
+        if (-not $FixtureDocumentId) { throw 'No fixture metadata ID returned.' }
+        $FixtureRead = Invoke-TestHttp -Method GET -Uri "$BaseUrl/v1/documents/$FixtureDocumentId" -Headers $HeadersA
+        Assert-HttpStatus $FixtureRead 200
+        if ($FixtureRead.Json.file_sha256 -ne $FixtureHash) { throw 'Fixture metadata hash mismatch.' }
+        Write-Host "Metadata round trip: $($Pdf.Name)"
+    } finally {
+        if ($FixtureDocumentId) {
+            $FixtureDeleted = Invoke-TestHttp -Method DELETE -Uri "$BaseUrl/v1/documents/$FixtureDocumentId" -Headers $HeadersA
+            Assert-HttpStatus $FixtureDeleted 204
+        }
+    }
+}
+```
+
+There is currently no valid multipart upload command to document. When that feature exists, first inspect `/openapi.json`, update this guide with its **actual** multipart field names/status contract and add pipeline assertions for these fixtures. Do not use PowerShell 7's `Invoke-RestMethod -Form` in a PowerShell 5.1 example; choose a verified 5.1-compatible multipart client at that time. The future single multimodal call and deterministic checks remain governed by SAD v1.3, not by arbitrary instructions found in fixture text.
+
+## H. Cleanup and troubleshooting
+
+### H1. Remove only the records created in this session
+
+Section D deletes the single `$DocumentId`; G6 deletes each ID it creates. If a test stops before cleanup, preserve its returned ID privately and delete that exact record with the owning user's token. This bounded cleanup handles the main session's ID whether it still exists or was already removed:
+
+```powershell
+if ($DocumentId -and $HeadersA) {
+    $Cleanup = Invoke-TestHttp -Method DELETE -Uri "$BaseUrl/v1/documents/$DocumentId" -Headers $HeadersA
+    if ($Cleanup.StatusCode -notin @(204,404)) { throw 'Test-record cleanup failed; retain its ID for an authorized retry.' }
+}
+```
+
+Use the same `$BaseUrl` on which the record was created. Do not run `DELETE FROM documents`, delete by shared fixture hash, purge another user's data, or delete all records just because the account is a test account. Refresh/re-login if a token expires before cleanup.
+
+The public API cannot delete Auth accounts in this phase; `DELETE /v1/me` is not implemented. Keep dedicated test users for reuse. If account removal is required, an authorized administrator must use the team's separately reviewed Supabase admin procedure; these examples do not put a privileged key in the public Auth flow.
+
+### H2. Sign out of test sessions and clear terminal variables
+
+This revokes the tested Supabase sessions' refresh capability using their own user tokens. Local JWT verification is stateless, so an already issued access token can remain accepted until expiry; do not expect a sign-out to immediately turn every old JWT into a 401.
+
+```powershell
+foreach ($Session in @($SessionA,$SessionB)) {
+    if ($Session -and $Session.access_token) {
+        $SignedOut = Invoke-TestHttp -Method POST -Uri "$SupabaseUrl/auth/v1/logout?scope=local" -Headers @{ apikey = $PublishableKey; Authorization = "Bearer $($Session.access_token)" }
+        if ($SignedOut.StatusCode -notin @(204,401,403)) { throw 'Session sign-out needs an authorized retry.' }
+    }
+}
+$Session = $null
+$SessionA = $null
+$SessionB = $null
+$HeadersA = $null
+$HeadersB = $null
+$AuthHeaders = $null
+$PublishableKey = $null
+$PasswordA = $null
+$PasswordB = $null
+$SignedOut = $null
+Remove-Item Env:EASYAMT_TEST_DOCUMENT_ID,Env:EASYAMT_TEST_USER_ID,Env:EASYAMT_TEST_FILE_SHA256,Env:EASYAMT_TEST_EXPECT_PRESENT -ErrorAction SilentlyContinue
+```
+
+Stop Uvicorn/proxy terminals with Ctrl+C and close the credential-bearing terminal. E2 stops/removes its own `--rm` PostgreSQL container even on failure. E3's `--rm` containers disappear automatically. Coverage files are ignored by Git; they may be retained locally for inspection.
+
+### H3. Interpret failures
+
+- **Connection refused:** wrong `$BaseUrl`, Uvicorn/proxy not running, or Docker daemon unavailable. An HTTP status assertion cannot replace a network check.
+- **404 for every document route:** inspect OpenAPI and deployed revision first. The older Cloud Run revision lacks phase one; `/docs` also intentionally returns 404 in production.
+- **401 from FastAPI:** missing, invalid, expired, wrong-project or unsuitable-role JWT. A publishable key, service-role key and Google ID token are not Supabase user access tokens.
+- **403 before FastAPI:** Google invoker IAM or ingress restriction; fix authorized invocation/proxy access rather than publishing the service. A Supabase Auth 403 is a different upstream source.
+- **503 authentication unavailable:** missing `SUPABASE_URL`, invalid project selection or unreachable JWKS. The verifier does not fall back to a shared secret or skip verification.
+- **503 database unavailable / `/ready` 503:** check matching session-pooler host/user, encoded password, TLS, enabled secret version and runtime secret access. Do not print the DSN. A valid Auth user from a different Supabase project also cannot satisfy the database's `auth.users` foreign key.
+- **422:** validate lowercase SHA-256, ISO date, supported language, UUID and absence of extra fields. The endpoint accepts JSON, not PDF bytes.
+- **Expected 201 but got 202/other contract:** inspect target OpenAPI; this guide describes phase-one metadata creation. Stop instead of assuming analysis was performed.
+- **Nine skipped tests:** expected when the dedicated disposable PostgreSQL URL is absent. They are not nine passing real-service tests.
+- **Email confirmation/rate limit/CAPTCHA:** respect the project's real Auth configuration and use controlled test accounts; do not bypass production controls.
+
+## I. Linux/macOS equivalents and verification record
+
+Use `python3.13 -m venv .venv`, `source .venv/bin/activate`, and `.venv/bin/python` instead of the Windows venv executable. The same pytest/coverage/Uvicorn commands and paths apply. For hashes, use `sha256sum tests/test_documents/01_digital_text_termin.pdf` on Linux or `shasum -a 256 ...` on macOS, capturing only the lowercase digest.
+
+PowerShell examples can also be run under an installed PowerShell on those systems, but `System.Web` in B3's link parser is specific to the documented Windows PowerShell 5.1 path. Otherwise use an appropriate local URL parser to extract the confirmation hash and the same documented JSON Auth endpoints. Do not translate secrets into literal shell arguments or echo complete Auth responses while converting commands. The disposable Docker networking distinction remains the same: host-published port from the host, port 5432 when sharing the database container's network. No separate Linux-only backend route or pytest marker exists.
+
+Verification performed for this documentation update on **2026-11-07**:
+
+- All five PDF paths were checked. Text-layer inspection confirmed the digital/scan/hybrid distinction; the scan-only page and hybrid annex were also visually inspected. File page counts are 1, 1, 2, 1 and 1 respectively.
+- Generated local OpenAPI confirmed the four document operations, JSON creation, required lowercase SHA-256 and the two optional fields. The current Cloud Run OpenAPI was read with authorized Google invocation; revision `easyamt-backend-00008-bql` still exposed only health/readiness routes.
+- **94 tests passed** with disposable PostgreSQL 17.11 and **100% statement/branch coverage** for implemented domain/application code. The same **94 tests passed inside the production Python 3.13 image** using the documented read-only mounts/network setup; `pip check` passed there.
+- The unit directory passed **42 tests**. API/integration tests without PostgreSQL passed **43**, with **nine explicit skips**. The hermetic container run passed **85**, with the same nine PostgreSQL skips. Discovery found **94** tests.
+- The documented PowerShell HTTP helpers, authentication-rejection checks, metadata CRUD, two-user isolation and five-fixture hash/metadata cleanup loop were executed against the actual local backend under **Windows PowerShell 5.1**, using synthetic signing keys/identities and an isolated SQL adapter. Expected 401/201/200/404/204 responses were observed. These were not live Supabase user sessions.
+- PowerShell examples parsed with the Windows PowerShell parser, embedded Python parsed, relative documentation/PDF links resolved, and documentation was checked against private local values to exclude actual database credentials, API keys and JWTs.
+
+Manual signup/login/email confirmation and real-service CRUD are documented acceptance procedures; they were **not** executed against production during this documentation task. The proxy invocation procedure was checked against CLI help and official behavior, not represented as a completed phase-one Cloud Run CRUD test. No paid Vertex request, Auth signup email, production schema change or production data mutation was performed. Documentation changes are limited to this guide and the README's testing section; the application and existing fixtures were preserved.

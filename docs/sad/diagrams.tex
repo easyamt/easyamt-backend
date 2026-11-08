@@ -1,0 +1,27 @@
+% Editable context/container diagrams. Coordinates match the original page.
+\AddToShipoutPictureFG*{%
+\begin{tikzpicture}[remember picture,overlay,>=Stealth,font=\SadFontD\fontsize{9bp}{11bp}\selectfont]
+\begin{scope}[shift={(current page.north west)},x=1bp,y=-1bp]
+\tikzset{box/.style={draw=black!45,rounded corners=1bp,align=center,inner sep=5bp,fill=white},edge/.style={->,draw=black!65},note/.style={fill=white,align=center,inner sep=2bp,font=\SadFontD\fontsize{8bp}{10bp}\selectfont}}
+\node at (298,126) {Person with a German administrative letter};
+\node[box,minimum width=170bp] (easyamt) at (298,153) {EasyAmt web application};
+\node[box,minimum width=140bp] (sb) at (125,202) {Supabase Auth + Postgres\\Identity and results (EU)};
+\node[box,minimum width=140bp] (ai) at (298,202) {Gemini via Vertex AI\\Reads and interprets};
+\node[box,minimum width=140bp] (host) at (470,202) {Vercel + Cloud Run\\Frontend / backend hosting};
+\draw[edge] (298,132) -- (easyamt);
+\draw[edge] (easyamt) -- (sb);
+\draw[edge] (easyamt) -- (ai);
+\draw[edge] (easyamt) -- (host);
+\node[box,anchor=north west,text width=143bp,minimum height=75bp] (spa) at (50,282) {Browser: React + TypeScript\\SPA served by Vercel\\supabase-js for login\\PDF kept in memory};
+\node[box,anchor=north west,text width=214bp,minimum height=98bp] (api) at (310,282) {FastAPI on Cloud Run (europe-west3)\\Service account: easyamt-backend\\api \ensuremath{\to} application \ensuremath{\to} domain\\Infrastructure adapters\\PyMuPDF \ensuremath{\cdot} Pydantic \ensuremath{\cdot} NetworkX};
+\node[box,anchor=north west,text width=143bp,minimum height=58bp] (auth) at (50,465) {Supabase Auth (EU)\\User login and JWTs};
+\node[box,anchor=north west,text width=214bp,minimum height=58bp] (db) at (310,465) {Supabase PostgreSQL (EU)\\Session pooler \ensuremath{\cdot} RLS};
+\node[box,anchor=north west,text width=214bp,minimum height=45bp] (vertex) at (310,570) {Gemini through Vertex AI\\Explicit project, EU location and model};
+\draw[edge,<->] (204,319) -- node[note,above] {HTTPS / JSON\\Supabase bearer JWT} (310,319);
+\draw[edge] (spa.south) -- node[note,left] {Email + password} (auth.north);
+\draw[edge] (api.south) -- node[note,left] {SQL over TLS\\Session pooler} (db.north);
+\draw[edge] (310,352) -- (254,352) -- (254,494) -- node[note,above] {JWKS / admin API} (auth.east);
+\draw[edge] (api.east) -- (552,331) -- (552,593) -- (vertex.east);
+\node[note,anchor=east] at (549,420) {ADC + attached account\\Metadata service tokens\\roles/aiplatform.user};
+\end{scope}
+\end{tikzpicture}}

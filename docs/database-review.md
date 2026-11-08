@@ -1,24 +1,32 @@
-# Live database review - 2026-11-08
-Read-only catalog inspection; no application records read and no schema changes applied.
-Connection through DATABASE_URL succeeded with SELECT 1.
+# Database review - 2026-11-07
 
-## Confirmed
-- All five application tables exist with RLS enabled.
-- Composite foreign keys enforce consistent owner/document relationships.
-- User/document deletion cascades exist; optional task obligation uses SET NULL (obligation_id).
-- Relative deadline check already requires a non-null positive amount.
-- updated_at triggers exist for documents, obligations and tasks; function bodies were not audited.
-- Self-dependencies are forbidden; completion status/date consistency is enforced.
-- Original filenames are not stored.
+The live catalog was re-inspected for phase one using read-only metadata queries. No application records were read, no production schema DDL was applied, and no production CRUD test records were created.
 
-## Pending decisions and changes
-- output_language still permits only es/en; add de in a reviewed migration.
-- Policies are owner-only SELECT for authenticated, not FOR ALL as in the supplied 002 script. Keep this restriction: writes are intended through the backend, whose privileged role must enforce user_id. Behavioral isolation tests remain pending.
-- Numeric confidence needs a documented contract mapping; do not invent probability semantics.
-- Keep existing names and map them in the persistence adapter: current_stage/stage, page_number/page, bounding_boxes/boxes, sort_order/position, verification_status/verification, is_completed/todo-or-done.
-- match_score 0..1 can map explicitly to API 0..100.
-- The SAD status/updated_at watchdog index is absent; evaluate with the watchdog implementation.
-- Migration history must capture actual changes beyond supplied 001/002. Catalog snapshot is evidence, not a runnable migration.
+## Confirmed state
 
-See database-inspection.json for constraints, columns, indexes, policies and trigger names.
-Readiness checks connectivity only, not schema compatibility, RLS isolation or Vertex availability.
+- All five application tables exist with RLS enabled: documents, obligations, evidence, tasks and task_dependencies.
+- The configured SQL login is postgres with BYPASSRLS. Application ownership checks are mandatory, independent of RLS.
+- Owner-only SELECT policies target authenticated and compare user_id with auth.uid(). They have not been widened to FOR ALL.
+- Composite foreign keys enforce owner/document consistency. Document/user deletion cascades; deleting an obligation sets only a linked task's obligation_id to null.
+- documents.output_language already accepts en/de/es. The previous review's language restriction is obsolete.
+- Hash, page count, relative/absolute deadline, completion consistency and no-self-dependency checks exist.
+- updated_at triggers exist for documents/obligations/tasks. The inspected set_updated_at function sets NEW.updated_at to NOW().
+- Original filenames and PDF bytes are not stored in these tables.
+
+## Phase-one implementation and schema adoption
+
+The backend now maps the actual public.documents columns and implements owner-scoped create/list/get/delete. current_stage maps to the API's stage field. User ownership is supplied by verified JWT identity; client ownership/status/results fields are rejected. Existing table names and relationships are retained.
+
+Catalog-derived migrations 001/002 reconstruct the five-table baseline and current SELECT-only RLS policies. They have not been newly executed on production. Migration 003 performs read-only structural compatibility checks and passed against the live project. See [migration adoption instructions](../migrations/README.md); the files do not invent the project's historical migration execution record.
+
+The disposable PostgreSQL tests reconstruct/reapply the baseline with preserved synthetic data, exercise cascades and constraints, test authenticated-role RLS, and prove that the API cannot read/delete another user's document even under a role that bypasses RLS.
+
+## Deferred work
+
+- Numeric confidence still needs an explicit domain/API contract; it is not automatically a calibrated probability.
+- Future adapters must map page_number/page, bounding_boxes/boxes, sort_order/position, verification_status/verification and is_completed/todo-or-done deliberately.
+- Future match_score conversion from stored 0..1 to API 0..100 must be explicit.
+- The proposed status/updated_at watchdog index is absent and remains deferred with watchdog implementation.
+- Behavioral evidence/deadline/task processing, complete function/grant audits and production session/invocation release verification remain separate work.
+
+The [catalog snapshot](database-inspection.json) contains schema metadata only. Readiness checks connectivity, not full schema compatibility, user isolation or Vertex availability.

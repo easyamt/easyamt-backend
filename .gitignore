@@ -10,6 +10,13 @@ __pycache__/
 .coverage
 htmlcov/
 *.egg-info/
+/tmp/
+docs/sad/*.aux
+docs/sad/*.log
+docs/sad/*.out
+docs/sad/*.xdv
+docs/sad/*.synctex.gz
+docs/sad/main.pdf
 
 # Local Google credentials must not be committed or copied into images.
 .secrets/

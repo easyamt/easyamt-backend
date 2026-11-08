@@ -1,8 +1,12 @@
 """Synchronous PostgreSQL connections; credentials and driver errors stay private."""
+from contextlib import contextmanager
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
+from app.domain.errors import PersistenceUnavailable
+from app.infrastructure.persistence.repositories import SqlDocumentRepository
 
 class Database:
     def __init__(self, database_url: str):
@@ -35,3 +39,15 @@ class Database:
     def close(self) -> None:
         if self.engine is not None:
             self.engine.dispose()
+
+    @contextmanager
+    def documents(self):
+        """Commit before the route returns; rollback on any failed operation."""
+        if self.sessions is None:
+            raise PersistenceUnavailable
+        try:
+            with self.sessions() as session:
+                with session.begin():
+                    yield SqlDocumentRepository(session)
+        except SQLAlchemyError:
+            raise PersistenceUnavailable from None

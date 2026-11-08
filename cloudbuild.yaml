@@ -1,0 +1,68 @@
+# Pushes to main run tests, publish an image, and deploy FastAPI privately.
+# Official builder digests resolved on 2026-11-07; no mutable latest tags.
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker@sha256:91eaff0806a70dc0b3c853191a2da9995b2aa88d9b24196182344a4cef633603
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_IMAGE_REPOSITORY}/backend:$COMMIT_SHA
+      - .
+
+  - id: test
+    name: gcr.io/cloud-builders/docker@sha256:91eaff0806a70dc0b3c853191a2da9995b2aa88d9b24196182344a4cef633603
+    args:
+      - run
+      - --rm
+      - --entrypoint=python
+      - --volume=/workspace/tests:/app/tests:ro
+      - --volume=/workspace/test_vertex.py:/app/test_vertex.py:ro
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_IMAGE_REPOSITORY}/backend:$COMMIT_SHA
+      - -m
+      - pytest
+      - -q
+      - tests
+
+  - id: push
+    name: gcr.io/cloud-builders/docker@sha256:91eaff0806a70dc0b3c853191a2da9995b2aa88d9b24196182344a4cef633603
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_IMAGE_REPOSITORY}/backend:$COMMIT_SHA
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli@sha256:18d8c484aaef27d7ef7b54dfb018f73712503d254a16f0a76b2626b4f6003af2
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        image="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_IMAGE_REPOSITORY}/backend"
+        digest="$$(gcloud artifacts docker images describe "$$image:$COMMIT_SHA" --project="$PROJECT_ID" --format='value(image_summary.digest)')"
+        test -n "$$digest"
+        gcloud run deploy "${_SERVICE}" \
+          --project="$PROJECT_ID" \
+          --region="${_REGION}" \
+          --image="$$image@$$digest" \
+          --service-account="easyamt-backend@$PROJECT_ID.iam.gserviceaccount.com" \
+          --port=8080 --cpu=1 --memory=1Gi --concurrency=8 --timeout=300 \
+          --no-cpu-throttling --min-instances=1 --max-instances=1 \
+          --startup-probe='httpGet.path=/health,httpGet.port=8080,periodSeconds=5,timeoutSeconds=2,failureThreshold=24' \
+          --liveness-probe='httpGet.path=/health,httpGet.port=8080,periodSeconds=30,timeoutSeconds=2,failureThreshold=3' \
+          --update-env-vars="APP_ENV=production,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION}" \
+          --labels="managed-by=cloud-build,commit-sha=$COMMIT_SHA" \
+          --quiet
+        # No invoker-IAM flags: new services stay private; existing IAM is preserved.
+        # update-env-vars preserves independently configured Supabase secrets/model/CORS.
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_IMAGE_REPOSITORY}/backend:$COMMIT_SHA
+
+substitutions:
+  _REGION: europe-west3
+  _VERTEX_LOCATION: eu
+  _SERVICE: easyamt-backend
+  _IMAGE_REPOSITORY: easyamt-images
+
+serviceAccount: projects/$PROJECT_ID/serviceAccounts/easyamt-cloud-build@$PROJECT_ID.iam.gserviceaccount.com
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1200s
